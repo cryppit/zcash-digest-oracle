@@ -14,5 +14,5 @@ Status (15 Dec 2026):
 Run: `npm test` (Node >= 22.18 runs the .ts files directly; one dependency, @noble/hashes 1.8.0 for BLAKE2b).
 
 Sources (fetched 15 Dec 2026):
-- spec/zip-0244.rst, spec/zip-0225.rst from zcash/zips @ 20c811e6a683d5e637c354e82f4de51a7e3cfb1d
-- vectors/zip_0244.json from zcash/zcash-test-vectors @ 6a879331667069e13b206aef42d8713fc9011ecf
+- spec/zip-0244.rst, spec/zip-0225.rst, spec/zip-0248.rst, spec/zip-0230.rst from zcash/zips @ 20c811e6a683d5e637c354e82f4de51a7e3cfb1d
+- vectors/zip_0244.json, zip_0248*.json, ironwood_v6_tx_hash.json from zcash/zcash-test-vectors @ 6a879331667069e13b206aef42d8713fc9011ecf
