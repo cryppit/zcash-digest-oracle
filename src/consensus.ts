@@ -1,7 +1,7 @@
 // v7 consensus checks (ZIP 248 'Consensus Rules', the NU6.3 rules of ZIP 229 that apply to v7, and ZIP 273).
 // Stateless rules need only the transaction. Chain-context rules run only for the values the caller supplies.
 // Not checked here: proofs and signatures, script evaluation (incl. the SIGHASH_ALL hash_type byte), coin
-// existence and coin kinds, expiry, and block-level rules (fee totals across a block, coinbase position).
+// existence and coin kinds, lock time, and block-level rules (fee totals across a block, coinbase position).
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';
 
@@ -105,6 +105,18 @@ export function checkConsensusV7(tx: TxV7, ctx: ChainContext = {}): Violation[] 
     }
     for (const d of tx.coinbase?.lockboxDeposits ?? []) {
       if (!ASSIGNED_LOCKBOXES.has(d.id)) bad('lockbox-unassigned', `lockboxId ${d.id} is not assigned`);
+    }
+  }
+
+  // Expiry (ZIP 203; protocol spec from NU5). A coinbase expiry must equal the block height, and so its own
+  // blockHeight field; with a supplied height, coinbase-height covers the rest.
+  if (isCoinbase) {
+    const h = tx.coinbase?.blockHeight;
+    if (h !== undefined && tx.expiryHeight !== h) bad('coinbase-expiry', `coinbase nExpiryHeight ${tx.expiryHeight} != blockHeight ${h}`);
+  } else {
+    if (tx.expiryHeight > 499_999_999) bad('expiry-range', `nExpiryHeight ${tx.expiryHeight} above 499999999`);
+    if (ctx.height !== undefined && tx.expiryHeight !== 0 && ctx.height > tx.expiryHeight) {
+      bad('tx-expired', `height ${ctx.height} is past nExpiryHeight ${tx.expiryHeight}`);
     }
   }
 

@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (15 Dec 2026), 240 tests, strict type-check clean:
+Status (15 Dec 2026), 243 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -18,13 +18,14 @@ Status (15 Dec 2026), 240 tests, strict type-check clean:
   presence, sighash variants, coinbase limits (no transparent or Sapling spends, no Orchard actions, enableSpends 0,
   assigned lockboxes), Orchard cross-address and nonnegative balance, balance ranges, fee signs, deltas sum to zero,
   input- and output-side conditions, action/spend count limits, Orchard-protocol flags, PQ output scheme and value
-  ranges. Chain-context rules run when the values are supplied: block height, block subsidy, lockbox deposits,
-  coinbase delta (with the NSM fee contribution) and the transparent delta (with the spent coins).
+  ranges, the expiry bound (non-coinbase <= 499999999) and coinbase expiry = blockHeight. Chain-context rules run
+  when the values are supplied: block height, expired transactions, block subsidy, lockbox deposits, coinbase delta
+  (with the NSM fee contribution) and the transparent delta (with the spent coins).
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
   All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
-  bundle vectors parse and are rejected by consensus. Removing any one of 20 rules fails a test.
+  bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
   Not checked: proofs, signatures, script evaluation (incl. the SIGHASH_ALL hash_type byte), coin existence and
-  kinds, expiry, block-level fee totals and coinbase position.
+  kinds, lock time, block-level fee totals and coinbase position.
 - Mutation checks: restoring the rc.0 v7 personalization (ZTxAuthTransHash) fails 15 tests; committing the v6
   anchor in the effecting digests fails 24.
 - Not covered: the Zakura frozen vectors (built under an earlier draft without the PQ transparent lists; the current

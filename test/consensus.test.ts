@@ -166,3 +166,31 @@ test('a registered bundle type in a map its registry column forbids is rejected'
   const tx = build([[0, 1000n], [5, -1000n]], [[0, '01' + PREVOUT + 'ffffffff' + '01' + OUT_1000 + '00' + '00' + '00000000'], [5, 'aa']], [[0, '0100' + '00']]);
   assert.ok(rules(tx).includes('bundle-not-allowed-in-map'));
 });
+
+// Expiry (ZIP 203 and the protocol spec's NU5 coinbase rule; ZIP 248 keeps nExpiryHeight as a common field).
+const u32h = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return Buffer.from(b).toString('hex'); };
+const withExpiry = (hex: string, n: number) => hex.slice(0, 24) + u32h(n) + hex.slice(32);
+const SPEND_1000 = build([[0, 1000n], [5, -1000n]], [[0, '01' + PREVOUT + 'ffffffff' + '01' + OUT_1000 + '00' + '00' + '00000000']], [[0, '0100' + '00']]);
+
+test('expiry: a non-coinbase expiry height above 499999999 is rejected; 499999999 is accepted', () => {
+  assert.deepEqual(rules(SPEND_1000), []);
+  assert.deepEqual(rules(withExpiry(SPEND_1000, 499_999_999)), []);
+  assert.ok(rules(withExpiry(SPEND_1000, 500_000_000)).includes('expiry-range'));
+});
+
+test('expiry: with a height, a transaction past its nonzero expiry height is expired; at it, or with 0, it is not', () => {
+  const tx = withExpiry(SPEND_1000, 3_500_000);
+  assert.ok(rules(tx, { height: 3_500_001 }).includes('tx-expired'));
+  assert.deepEqual(rules(tx, { height: 3_500_000 }), []);
+  assert.deepEqual(rules(SPEND_1000, { height: 3_500_001 }), []);
+});
+
+test('expiry: a coinbase expiry height must equal its block height, and the 499999999 bound does not apply', () => {
+  const hex = coinbase.tx as string;
+  const h = parseV7(fromHex(hex)).coinbase!.blockHeight;
+  assert.ok(!rules(hex).includes('coinbase-expiry'));
+  assert.ok(rules(withExpiry(hex, h + 1)).includes('coinbase-expiry'));
+  const big = rules(withExpiry(hex, 600_000_000));
+  assert.ok(big.includes('coinbase-expiry') && !big.includes('expiry-range'));
+  assert.ok(!rules(hex, { height: h }).includes('tx-expired'));
+});
