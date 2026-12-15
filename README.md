@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (15 Dec 2026), 183 tests, strict type-check clean:
+Status (15 Dec 2026), 240 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -14,10 +14,21 @@ Status (15 Dec 2026), 183 tests, strict type-check clean:
   supplied digest. txid and auth digests with every node; variant 0 signature digests for legacy, PQ, Sapling,
   Orchard and Ironwood signers. All 20 zip_0248_tx and 5 zip_0248_pq vectors match; all parse- and bundle-parse-stage
   invalid vectors are rejected; every personalization in zip_0248.json is one this code uses.
+- v7 consensus layer (src/consensus.ts): registry and bundle availability, map columns, delta/effect/auth
+  presence, sighash variants, coinbase limits (no transparent or Sapling spends, no Orchard actions, enableSpends 0,
+  assigned lockboxes), Orchard cross-address and nonnegative balance, balance ranges, fee signs, deltas sum to zero,
+  input- and output-side conditions, action/spend count limits, Orchard-protocol flags, PQ output scheme and value
+  ranges. Chain-context rules run when the values are supplied: block height, block subsidy, lockbox deposits,
+  coinbase delta (with the NSM fee contribution) and the transparent delta (with the spent coins).
+  verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
+  All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
+  bundle vectors parse and are rejected by consensus. Removing any one of 20 rules fails a test.
+  Not checked: proofs, signatures, script evaluation (incl. the SIGHASH_ALL hash_type byte), coin existence and
+  kinds, expiry, block-level fee totals and coinbase position.
 - Mutation checks: restoring the rc.0 v7 personalization (ZTxAuthTransHash) fails 15 tests; committing the v6
   anchor in the effecting digests fails 24.
 - Not covered: the Zakura frozen vectors (built under an earlier draft without the PQ transparent lists; the current
-  parser rejects them, which a test pins), the consensus-stage invalid vectors (need a consensus layer), v4 and older.
+  parser rejects them, which a test pins), v4 and older, consensus checks for v5/v6.
 - Next: run on real Mainnet v7 transactions after NU8 activates (17 Dec) and compare txids with Zebra.
 
 Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; one runtime dependency,
