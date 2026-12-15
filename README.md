@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (16 Dec 2026), 355 tests, strict type-check clean:
+Status (16 Dec 2026), 383 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -25,15 +25,28 @@ Status (16 Dec 2026), 355 tests, strict type-check clean:
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
   All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
   bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
-  Not checked: proofs, PQ signatures, scripts other than P2PKH, coin existence and kinds, lock time, block-level
+  Not checked: proofs, PQ signatures, scripts other than P2PKH and m-of-n multisig, coin existence and kinds, lock time, block-level
   fee totals and coinbase position.
 - Transparent signatures (src/transparent.ts): P2PKH inputs are run the way the script interpreter would (HASH160
   check, BIP 66 strict DER, ECDSA over secp256k1, high S allowed), with the ZIP 248 rule that every v7 hash_type is
   SIGHASH_ALL. v7 inputs are checked against our variant 0 digest when the spent coins are supplied; v5/v6 inputs
   against our ZIP 244 digest. Checked on real Mainnet: 3 P2PKH signatures from 2 v5 transactions (blocks 3680105 and
   3680107, vectors/mainnet_v5.json) verify, and txids match; one zatoshi more on a spent coin breaks them.
-  Other scripts (P2SH, multisig, bare, non-push scriptSigs) and PQ inputs are reported as unchecked, never as valid.
-  verdictV7() now lists what it did not check for each transaction.
+  verdictV7() lists what it did not check for each transaction.
+- Multisig (src/transparent.ts): m-of-n OP_CHECKMULTISIG, in P2SH (BIP 16: push-only scriptSig, redeem script must
+  hash to the script hash, 520-byte items) or bare, run the way zcash_script 0.7.0 runs it with Zebra's flags
+  (P2SH | CHECKLOCKTIMEVERIFY, plus SigHashAllOnly for v7; read from the crate Zebra's Cargo.lock pins): signatures
+  in key order, checked from the last pair backwards with early exit; the extra element it pops is not checked
+  (NULLDUMMY is policy); strict DER only on signatures the loop reaches; under v7 every signature's hash_type must be
+  SIGHASH_ALL, even ones never reached; a signature with no digest for its hash_type just fails to match. Under v7
+  the SIGHASH_ALL check now also comes before the DER check for P2PKH, as in zcash_script. Checked on real Mainnet
+  (vectors/mainnet_p2sh.json, blocks 3679446-3679718): 97 inputs of 2-of-3 multisig in four v5 and v6 transactions
+  (194 signatures) verify and their txids match; one zatoshi more on a spent coin breaks every input. An HTLC and an
+  inscription-style redeem script from the same blocks are reported unchecked, with no violation. 19 deliberate bugs
+  (order, early exit, dummy, signature window, hash-type rule, DER abort, script hash, push limit, key count, dispatch)
+  each fail a test.
+  Not interpreted (reported unchecked): other redeem and bare scripts (HTLCs, CLTV, inscriptions), hybrid keys, and
+  non-push scriptSigs outside P2SH.
 - Sapling signatures (src/sapling.ts): RedJubjub on noble's Jubjub, with our own value-commitment generators
   (FindGroupHash "Zcash_cv" v/r) and spend generator ("Zcash_G_"). Binding signature: bvk = sum cv(spends) -
   sum cv(outputs) - [balance] V; the v7 balance is the Sapling value pool delta. Spend authorization: by rk.

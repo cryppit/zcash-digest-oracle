@@ -1,10 +1,10 @@
 // v7 consensus checks (ZIP 248 'Consensus Rules', the NU6.3 rules of ZIP 229 that apply to v7, and ZIP 273).
 // Stateless rules need only the transaction. Chain-context rules run only for the values the caller supplies.
 // Signatures are checked when the spent coins are supplied (empty lists for a transaction without transparent inputs):
-// transparent P2PKH (with the SIGHASH_ALL hash_type rule), and the binding and spend authorization signatures of the
-// Sapling, Orchard and Ironwood bundles. Not checked here: proofs, PQ signatures, scripts other than P2PKH, coin
-// existence and coin kinds, lock time, and block-level rules (fee totals across a block, coinbase position).
-// verdictV7 lists what it skipped.
+// transparent P2PKH and m-of-n multisig, bare or in P2SH (with the SIGHASH_ALL hash_type rule), and the binding and
+// spend authorization signatures of the Sapling, Orchard and Ironwood bundles. Not checked here: proofs, PQ
+// signatures, other scripts, coin existence and coin kinds, lock time, and block-level rules (fee totals across a
+// block, coinbase position). verdictV7 lists what it skipped.
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';
 import { checkTransparentSignaturesV7 } from './transparent.ts';

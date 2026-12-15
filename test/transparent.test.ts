@@ -117,8 +117,12 @@ test('v7: verdict lists what it could not check', () => {
   assert.ok(noCoins.unchecked.some((u) => u.includes('transparent signatures')));
   const withCoins = verdictV7(fromHex(signedV7()), { spent });
   assert.ok(!withCoins.unchecked.some((u) => u.includes('transparent signatures')));
+  // A script kind we do not interpret is listed as unchecked; a P2SH coin is now interpreted, and this scriptSig's
+  // last push does not hash to its script hash, so the spend is invalid.
+  const bare = { legacy: [{ value: 1000n, scriptPubKey: fromHex('51') }], pq: [] };
+  assert.ok(verdictV7(fromHex(signedV7()), { spent: bare }).unchecked.some((u) => u.includes('input 0')));
   const p2sh = { legacy: [{ value: 1000n, scriptPubKey: concat(fromHex('a914'), new Uint8Array(20), fromHex('87')) }], pq: [] };
-  assert.ok(verdictV7(fromHex(signedV7()), { spent: p2sh }).unchecked.some((u) => u.includes('input 0')));
+  assert.ok(verdictV7(fromHex(signedV7()), { spent: p2sh }).violations.some((v) => v.rule === 'script-hash-mismatch'));
 });
 
 function rule(r: ReturnType<typeof checkP2PKH>): string {

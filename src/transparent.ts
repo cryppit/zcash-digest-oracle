@@ -1,12 +1,18 @@
-// Transparent signature checks for pay-to-public-key-hash (P2PKH) inputs.
-// A P2PKH scriptSig is run against `OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG` the way the script
-// interpreter would: the last two pushes are the signature and the public key; anything pushed below them is left on
-// the stack, which consensus allows. Rules applied:
-// - BIP 66 strict DER for every nonempty signature (protocol spec: BIP 66 applies to every Zcash transaction);
-// - ZIP 248: in a v7 transaction the hash_type byte of every nonempty signature must be SIGHASH_ALL (0x01);
-// - ECDSA over secp256k1 against the supplied sighash, high S allowed (low S is relay policy, not consensus).
-// Scripts we do not interpret (P2SH, multisig, bare scripts, non-push scriptSigs, hybrid keys) are reported as
-// unsupported, never as valid or invalid.
+// Transparent signature checks for pay-to-public-key-hash (P2PKH), pay-to-script-hash (P2SH) m-of-n multisig and bare
+// m-of-n multisig inputs, run the way zcash_script 0.7.0 runs them with Zebra's flags (P2SH | CHECKLOCKTIMEVERIFY, plus
+// SigHashAllOnly for v7). Anything pushed below the items a script consumes is left on the stack, which consensus
+// allows (CLEANSTACK is policy). Rules applied:
+// - BIP 66 strict DER for every nonempty signature the script examines (a failure aborts the script);
+// - ZIP 248: in a v7 transaction the hash_type byte of every nonempty signature supplied to OP_CHECKSIG or
+//   OP_CHECKMULTISIG must be SIGHASH_ALL (0x01), including multisig signatures the loop never reaches;
+// - ECDSA over secp256k1 against the supplied sighash, high S allowed (low S is relay policy, not consensus);
+// - P2SH (BIP 16): the scriptSig must be push-only, its last push must hash to the script hash, and that redeem script
+//   is run on the remaining stack; every pushed item is at most 520 bytes;
+// - OP_CHECKMULTISIG: signatures must be in key order (checked from the last key and signature backwards), the loop
+//   stops once more signatures remain than keys, and it pops one extra element that is not checked (NULLDUMMY is
+//   policy); a signature with no digest for its hash_type, or an invalid key, just fails to match.
+// Scripts we do not interpret (other redeem scripts, bare scripts, non-push scriptSigs outside P2SH, hybrid keys) are
+// reported as unsupported, never as valid or invalid.
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
@@ -23,8 +29,13 @@ export type InputResult =
 
 const SIGHASH_ALL = 0x01;
 
-/** Push-only parse of a script. Returns null if it contains any opcode other than a data push. */
-function pushes(script: Uint8Array): Uint8Array[] | null {
+const MAX_ELEMENT = 520;
+
+/**
+ * Push-only parse of a script: data pushes, OP_0, OP_1NEGATE and OP_1..OP_16. 'non-push' if it contains any other
+ * opcode (or a truncated push); 'too-large' if a pushed item exceeds 520 bytes.
+ */
+function pushes(script: Uint8Array): Uint8Array[] | 'non-push' | 'too-large' {
   const out: Uint8Array[] = [];
   let i = 0;
   const take = (n: number) => {
@@ -34,15 +45,20 @@ function pushes(script: Uint8Array): Uint8Array[] | null {
   try {
     while (i < script.length) {
       const op = script[i++];
-      if (op === 0x00) out.push(new Uint8Array());
-      else if (op <= 0x4b) out.push(take(op));
-      else if (op === 0x4c) out.push(take(take(1)[0]));
-      else if (op === 0x4d) { const l = take(2); out.push(take(l[0] | (l[1] << 8))); }
-      else if (op === 0x4e) { const l = take(4); out.push(take(new DataView(l.buffer, l.byteOffset, 4).getUint32(0, true))); }
-      else return null;
+      let item: Uint8Array;
+      if (op === 0x00) item = new Uint8Array();
+      else if (op <= 0x4b) item = take(op);
+      else if (op === 0x4c) item = take(take(1)[0]);
+      else if (op === 0x4d) { const l = take(2); item = take(l[0] | (l[1] << 8)); }
+      else if (op === 0x4e) { const l = take(4); item = take(new DataView(l.buffer, l.byteOffset, 4).getUint32(0, true)); }
+      else if (op === 0x4f) item = Uint8Array.of(0x81);
+      else if (op >= 0x51 && op <= 0x60) item = Uint8Array.of(op - 0x50);
+      else return 'non-push';
+      if (item.length > MAX_ELEMENT) return 'too-large';
+      out.push(item);
     }
   } catch {
-    return null;
+    return 'non-push';
   }
   return out;
 }
@@ -69,6 +85,105 @@ export function isP2PKH(spk: Uint8Array): boolean {
   return spk.length === 25 && spk[0] === 0x76 && spk[1] === 0xa9 && spk[2] === 0x14 && spk[23] === 0x88 && spk[24] === 0xac;
 }
 
+export function isP2SH(spk: Uint8Array): boolean {
+  return spk.length === 23 && spk[0] === 0xa9 && spk[1] === 0x14 && spk[22] === 0x87;
+}
+
+const hash160 = (b: Uint8Array) => ripemd160(sha256(b));
+type Sighash = Uint8Array | ((hashType: number) => Uint8Array);
+const isHybrid = (pk: Uint8Array) => pk.length === 65 && (pk[0] === 0x06 || pk[0] === 0x07);
+const isKey = (pk: Uint8Array) => (pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04);
+
+/** One OP_CHECKSIG-style check: 'abort' for a non-strict-DER signature, else whether it verifies. */
+function checkSig(sig: Uint8Array, pk: Uint8Array, sighash: Sighash): boolean | 'abort' {
+  if (sig.length === 0) return false;
+  if (!isStrictDer(sig)) return 'abort';
+  if (!isKey(pk)) return false;
+  let digest: Uint8Array;
+  try {
+    digest = typeof sighash === 'function' ? sighash(sig[sig.length - 1]) : sighash;
+  } catch {
+    return false;
+  }
+  try {
+    const s = secp256k1.Signature.fromDER(sig.subarray(0, sig.length - 1));
+    return secp256k1.verify(s.toBytes('compact'), digest, pk, { lowS: false, prehash: false, format: 'compact' });
+  } catch {
+    return false;
+  }
+}
+
+/** A standard m-of-n multisig script: OP_m <key>... OP_n OP_CHECKMULTISIG with n direct pushes; null otherwise. */
+export function parseMultisig(script: Uint8Array): { m: number; keys: Uint8Array[] } | null {
+  const small = (op: number) => (op === 0x00 ? 0 : op >= 0x51 && op <= 0x60 ? op - 0x50 : -1);
+  if (script.length < 3 || script[script.length - 1] !== 0xae) return null;
+  const m = small(script[0]);
+  if (m < 0) return null;
+  const keys: Uint8Array[] = [];
+  let i = 1;
+  while (i < script.length - 2) {
+    const op = script[i++];
+    if (op < 0x01 || op > 0x4b || i + op > script.length - 2) return null;
+    keys.push(script.subarray(i, i + op)); i += op;
+  }
+  if (i !== script.length - 2 || small(script[i]) !== keys.length) return null;
+  return { m, keys };
+}
+
+/** OP_CHECKMULTISIG on `stack` (bottom first), as zcash_script runs it; true on the stack means verified. */
+function runMultisig(stack: Uint8Array[], ms: { m: number; keys: Uint8Array[] }, sighash: Sighash, requireSighashAll: boolean): InputResult {
+  const { m, keys } = ms;
+  const n = keys.length;
+  if (m > n) return { status: 'invalid', rule: 'script-failed', detail: `multisig needs ${m} signatures but has ${n} keys` };
+  if (stack.length < m + 1) return { status: 'invalid', rule: 'script-failed', detail: `multisig needs ${m} signatures and one extra element; the stack has ${stack.length}` };
+  const sigs = stack.slice(stack.length - m);
+  if (requireSighashAll) {
+    const i = sigs.findIndex((x) => x.length > 0 && x[x.length - 1] !== SIGHASH_ALL);
+    if (i >= 0) return { status: 'invalid', rule: 'hash-type-not-all', detail: `multisig signature ${i}: hash_type 0x${sigs[i][sigs[i].length - 1].toString(16).padStart(2, '0')} is not SIGHASH_ALL` };
+  }
+  if (keys.some(isHybrid)) return { status: 'unsupported', detail: 'multisig with a hybrid public key not interpreted' };
+  let isig = m - 1, ikey = n - 1, sigsLeft = m, keysLeft = n, success = true;
+  while (success && sigsLeft > 0) {
+    const ok = checkSig(sigs[isig], keys[ikey], sighash);
+    if (ok === 'abort') return { status: 'invalid', rule: 'signature-encoding', detail: `multisig signature ${isig} is not strict DER (BIP 66)` };
+    if (ok) { isig--; sigsLeft--; }
+    ikey--; keysLeft--;
+    if (sigsLeft > keysLeft) success = false;
+  }
+  return success ? { status: 'verified' }
+    : { status: 'invalid', rule: 'signature-invalid', detail: `${m}-of-${n} multisig: ${m - sigsLeft} signature(s) matched in key order before the check failed` };
+}
+
+/**
+ * Check one transparent input against the script it spends: P2PKH, P2SH m-of-n multisig, or bare m-of-n multisig.
+ * `sighash` is the digest, or (for v5) a function of the signature's hash_type that returns it (and throws when there
+ * is none). `requireSighashAll` is the ZIP 248 v7 rule.
+ */
+export function checkTransparentInput(scriptSig: Uint8Array, scriptPubKey: Uint8Array, sighash: Sighash, requireSighashAll = true): InputResult {
+  if (isP2PKH(scriptPubKey)) return checkP2PKH(scriptSig, scriptPubKey, sighash, requireSighashAll);
+  if (isP2SH(scriptPubKey)) {
+    const stack = pushes(scriptSig);
+    if (stack === 'non-push') return { status: 'invalid', rule: 'script-failed', detail: 'P2SH scriptSig is not push-only' };
+    if (stack === 'too-large') return { status: 'invalid', rule: 'script-failed', detail: 'a pushed item exceeds 520 bytes' };
+    if (stack.length === 0) return { status: 'invalid', rule: 'script-failed', detail: 'P2SH scriptSig pushes no redeem script' };
+    const redeem = stack[stack.length - 1];
+    if (!eq(hash160(redeem), scriptPubKey.subarray(2, 22))) {
+      return { status: 'invalid', rule: 'script-hash-mismatch', detail: 'HASH160(redeem script) != the script hash' };
+    }
+    const ms = parseMultisig(redeem);
+    if (!ms) return { status: 'unsupported', detail: 'P2SH redeem script is not m-of-n multisig' };
+    return runMultisig(stack.slice(0, -1), ms, sighash, requireSighashAll);
+  }
+  const ms = parseMultisig(scriptPubKey);
+  if (ms) {
+    const stack = pushes(scriptSig);
+    if (stack === 'non-push') return { status: 'unsupported', detail: 'scriptSig is not push-only' };
+    if (stack === 'too-large') return { status: 'invalid', rule: 'script-failed', detail: 'a pushed item exceeds 520 bytes' };
+    return runMultisig(stack, ms, sighash, requireSighashAll);
+  }
+  return { status: 'unsupported', detail: 'scriptPubKey is not P2PKH, P2SH or bare multisig' };
+}
+
 /**
  * Check one P2PKH input. `sighash` is the digest, or (for v5) a function of the signature's hash_type that returns it
  * (and throws for an undefined hash_type). `requireSighashAll` is the ZIP 248 v7 rule.
@@ -78,19 +193,20 @@ export function checkP2PKH(
 ): InputResult {
   if (!isP2PKH(scriptPubKey)) return { status: 'unsupported', detail: 'scriptPubKey is not P2PKH' };
   const stack = pushes(scriptSig);
-  if (stack === null) return { status: 'unsupported', detail: 'scriptSig is not push-only' };
+  if (stack === 'non-push') return { status: 'unsupported', detail: 'scriptSig is not push-only' };
+  if (stack === 'too-large') return { status: 'invalid', rule: 'script-failed', detail: 'a pushed item exceeds 520 bytes' };
   if (stack.length < 2) return { status: 'invalid', rule: 'script-failed', detail: `scriptSig leaves ${stack.length} item(s); P2PKH needs 2` };
   const sig = stack[stack.length - 2];
   const pk = stack[stack.length - 1];
-  if (!eq(ripemd160(sha256(pk)), scriptPubKey.subarray(3, 23))) {
+  if (!eq(hash160(pk), scriptPubKey.subarray(3, 23))) {
     return { status: 'invalid', rule: 'pubkey-hash-mismatch', detail: 'HASH160(public key) != the script\'s key hash' };
+  }
+  const hashType = sig[sig.length - 1];
+  if (requireSighashAll && sig.length > 0 && hashType !== SIGHASH_ALL) {
+    return { status: 'invalid', rule: 'hash-type-not-all', detail: `hash_type 0x${hashType.toString(16).padStart(2, '0')} is not SIGHASH_ALL` };
   }
   if (sig.length === 0) return { status: 'invalid', rule: 'signature-invalid', detail: 'empty signature' };
   if (!isStrictDer(sig)) return { status: 'invalid', rule: 'signature-encoding', detail: 'signature is not strict DER (BIP 66)' };
-  const hashType = sig[sig.length - 1];
-  if (requireSighashAll && hashType !== SIGHASH_ALL) {
-    return { status: 'invalid', rule: 'hash-type-not-all', detail: `hash_type 0x${hashType.toString(16).padStart(2, '0')} is not SIGHASH_ALL` };
-  }
   if (!((pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04))) {
     return { status: 'unsupported', detail: `public key encoding (length ${pk.length}, prefix 0x${(pk[0] ?? 0).toString(16)}) not interpreted` };
   }
@@ -131,7 +247,7 @@ export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): Trans
       out.unchecked.push(`transparent input ${i}: ${(e as Error).message}`);
       return;
     }
-    const res = checkP2PKH(scriptSig, spent.legacy[i].scriptPubKey, digest);
+    const res = checkTransparentInput(scriptSig, spent.legacy[i].scriptPubKey, digest);
     if (res.status === 'verified') out.verified++;
     else if (res.status === 'invalid') out.violations.push({ rule: res.rule, detail: `transparent input ${i}: ${res.detail}` });
     else out.unchecked.push(`transparent input ${i}: ${res.detail}`);
@@ -153,7 +269,7 @@ export function checkTransparentSignaturesV5(tx: TxV5, spent: SpentOutput[]): Tr
   tx.vin.forEach((vin, i) => {
     const r = new Reader(vin.scriptSig);
     const scriptSig = r.bytes(r.compactSize());
-    const res = checkP2PKH(scriptSig, spent[i].scriptPubKey, (hashType) => signatureDigest(tx, spent, { index: i, hashType }).digest, false);
+    const res = checkTransparentInput(scriptSig, spent[i].scriptPubKey, (hashType) => signatureDigest(tx, spent, { index: i, hashType }).digest, false);
     if (res.status === 'verified') out.verified++;
     else if (res.status === 'invalid') out.violations.push({ rule: res.rule, detail: `transparent input ${i}: ${res.detail}` });
     else out.unchecked.push(`transparent input ${i}: ${res.detail}`);
