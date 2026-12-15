@@ -1,0 +1,17 @@
+{
+  "name": "zcash-digest-oracle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Independent TypeScript implementation of Zcash transaction digests (ZIP 244, ZIP 248) with every intermediate hash, for differential checks against node implementations.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.0"
+  }
+}
