@@ -7,7 +7,9 @@ recorded, so when two implementations disagree the first differing node is visib
 Status (15 Dec 2026):
 - v5 parser (ZIP 225), strict: canonical compactSize, no trailing bytes, optional consensus Orchard proof size.
 - ZIP 244 txid and authorizing-data digests with all intermediate nodes: all 10 official vectors match.
-- Next: ZIP 244 signature digests (sighash), then v6/v7 and ZIP 248, then real Mainnet v7 transactions after NU8.
+- ZIP 244 signature digests: shielded, and all six transparent hash types; all official vectors match, undefined
+  hash types and SIGHASH_SINGLE without a corresponding output are rejected.
+- Next: v6/v7 parsing and ZIP 248, then real Mainnet v7 transactions after NU8 (17 Dec).
 
 Run: `npm test` (Node >= 22.18 runs the .ts files directly; one dependency, @noble/hashes 1.8.0 for BLAKE2b).
 

@@ -75,3 +75,16 @@ export class Reader {
     return this.buf.subarray(start, this.pos);
   }
 }
+
+export function compactSize(n: number): Uint8Array {
+  if (!Number.isInteger(n) || n < 0) throw new Error('bad compactSize');
+  if (n < 0xfd) return Uint8Array.of(n);
+  if (n <= 0xffff) return Uint8Array.of(0xfd, n & 0xff, n >> 8);
+  return concat(Uint8Array.of(0xfe), u32le(n));
+}
+
+export function i64le(v: bigint): Uint8Array {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigInt64(0, v, true);
+  return b;
+}
