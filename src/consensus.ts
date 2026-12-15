@@ -1,9 +1,11 @@
 // v7 consensus checks (ZIP 248 'Consensus Rules', the NU6.3 rules of ZIP 229 that apply to v7, and ZIP 273).
 // Stateless rules need only the transaction. Chain-context rules run only for the values the caller supplies.
-// Not checked here: proofs and signatures, script evaluation (incl. the SIGHASH_ALL hash_type byte), coin
-// existence and coin kinds, lock time, and block-level rules (fee totals across a block, coinbase position).
+// Transparent P2PKH signatures (with the SIGHASH_ALL hash_type rule) are checked when the spent coins are supplied.
+// Not checked here: proofs, shielded and PQ signatures, scripts other than P2PKH, coin existence and coin kinds,
+// lock time, and block-level rules (fee totals across a block, coinbase position). verdictV7 lists what it skipped.
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';
+import { checkTransparentSignaturesV7 } from './transparent.ts';
 
 const MAX_MONEY = 2_100_000_000_000_000n;
 const ASSIGNED_LOCKBOXES = new Set([0, 1]); // Lockbox Identifier Registry
@@ -37,7 +39,12 @@ export interface Violation { rule: string; detail: string }
 const le64 = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, 8).getBigInt64(0, true);
 
 export function checkConsensusV7(tx: TxV7, ctx: ChainContext = {}): Violation[] {
+  return consensusReport(tx, ctx).violations;
+}
+
+function consensusReport(tx: TxV7, ctx: ChainContext): { violations: Violation[]; unchecked: string[] } {
   const out: Violation[] = [];
+  const unchecked: string[] = [];
   const bad = (rule: string, detail: string) => out.push({ rule, detail });
   const delta = (t: number) => tx.valuePoolDeltas.find((d) => d.bundleType === t)?.value ?? 0n;
   const hasEffect = (t: number) => tx.effects.some((e) => e.bundleType === t);
@@ -163,7 +170,21 @@ export function checkConsensusV7(tx: TxV7, ctx: ChainContext = {}): Violation[] 
     const outs = t.outputs.reduce((a, o) => a + le64(o.value), 0n) + t.pqOutputs.reduce((a, o) => a + o.value, 0n);
     if (delta(T.transparent) !== ins - outs) bad('transparent-delta', `transparent delta ${delta(T.transparent)} != inputs ${ins} - outputs ${outs}`);
   }
-  return out;
+
+  // Signatures and what is left unchecked.
+  if (t && t.inputs.length > 0) {
+    if (ctx.spent) {
+      const sigs = checkTransparentSignaturesV7(tx, ctx.spent);
+      out.push(...sigs.violations);
+      unchecked.push(...sigs.unchecked);
+    } else {
+      unchecked.push('transparent signatures (no spent coins supplied)');
+    }
+  }
+  if (t && t.pqInputs.length > 0 && !ctx.spent) unchecked.push(`PQ input signatures (${t.pqInputs.length})`);
+  if (t && t.inputs.length + t.pqInputs.length > 0) unchecked.push('that the spent coins exist and are unspent');
+  if (s || tx.orchard || tx.ironwood) unchecked.push('proofs', 'shielded signatures (spend authorization and binding)');
+  return { violations: out, unchecked };
 }
 
 export interface VerdictV7 {
@@ -172,6 +193,8 @@ export interface VerdictV7 {
   accepted: boolean;
   error?: string;
   violations: Violation[];
+  /** What this verdict did not check for this transaction (so 'accepted' means accepted by the checks that ran). */
+  unchecked: string[];
   /** Hex txid when computable (empty if parsing failed or an unknown bundle needs a supplied digest). */
   txid: string;
 }
@@ -183,11 +206,11 @@ export function verdictV7(bytes: Uint8Array, ctx: ChainContext = {}): VerdictV7 
     parseV7(bytes, { decodeBundles: false });
     tx = parseV7(bytes);
   } catch (e) {
-    return { parsed: false, stage: 'parse', accepted: false, error: (e as Error).message, violations: [], txid: '' };
+    return { parsed: false, stage: 'parse', accepted: false, error: (e as Error).message, violations: [], unchecked: [], txid: '' };
   }
-  const violations = checkConsensusV7(tx, ctx);
+  const { violations, unchecked } = consensusReport(tx, ctx);
   let txid = '';
   try { txid = toHex(txidV7(tx).digest); } catch { /* unknown bundle without a supplied digest */ }
   const accepted = violations.length === 0;
-  return { parsed: true, stage: accepted ? 'accepted' : 'consensus', accepted, violations, txid };
+  return { parsed: true, stage: accepted ? 'accepted' : 'consensus', accepted, violations, unchecked, txid };
 }
