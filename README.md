@@ -4,11 +4,12 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (15 Dec 2026), 302 tests, strict type-check clean:
+Status (16 Dec 2026), 355 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
-  All 18 ironwood_v6_tx_hash vectors match (txid, auth, every per-pool digest, every sighash).
+  All 18 ironwood_v6_tx_hash vectors match (txid, auth, every per-pool digest, every sighash), and the txids of 5
+  real Mainnet v6 transactions (blocks 3680005-3680009) match.
 - v7 (ZIP 248, NU8, plus ZIP 273 PQ fields): envelope parser with every Parsing Rule, bundle decoders for
   transparent (legacy + PQ), coinbase, Sapling, Orchard and Ironwood; unregistered bundles parse opaquely and take a
   supplied digest. txid and auth digests with every node; variant 0 signature digests for legacy, PQ, Sapling,
@@ -24,8 +25,8 @@ Status (15 Dec 2026), 302 tests, strict type-check clean:
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
   All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
   bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
-  Not checked: proofs, Orchard/Ironwood and PQ signatures, scripts other than P2PKH, coin existence and
-  kinds, lock time, block-level fee totals and coinbase position.
+  Not checked: proofs, PQ signatures, scripts other than P2PKH, coin existence and kinds, lock time, block-level
+  fee totals and coinbase position.
 - Transparent signatures (src/transparent.ts): P2PKH inputs are run the way the script interpreter would (HASH160
   check, BIP 66 strict DER, ECDSA over secp256k1, high S allowed), with the ZIP 248 rule that every v7 hash_type is
   SIGHASH_ALL. v7 inputs are checked against our variant 0 digest when the spent coins are supplied; v5/v6 inputs
@@ -42,15 +43,33 @@ Status (15 Dec 2026), 302 tests, strict type-check clean:
   commitments and keys verifies through the consensus layer; a wrong balance or key is rejected.
   Signatures run when the spent coins are supplied (empty lists when there are no transparent inputs), because the
   official v7 vectors carry random signatures.
+- Orchard and Ironwood signatures (src/orchard.ts; ZIP 229: Ironwood reuses Orchard authorization unchanged):
+  RedPallas on noble's Pallas, with our own GroupHash^P (expand_message_xmd with BLAKE2b-512, simplified SWU onto
+  iso-Pallas, the 3-isogeny) and our own Pallas point encoding (canonical x, all zeros = identity). The derived
+  generators G ("z.cash:Orchard", "G"), V and R ("z.cash:Orchard-cv", "v"/"r") equal the coordinates hard-coded in
+  the zcash/orchard crate. Binding: bvk = sum cv_net - [balance] V, base R; spend authorization by rk, base G;
+  rejects S >= q and non-canonical points. Checked on real Mainnet (vectors/mainnet_orchard.json, 12 transactions:
+  7 v5 Orchard from blocks 3300002-3300004 and 5 v6 Ironwood from blocks 3680005-3680009, 5 of them with
+  transparent inputs and one also with Sapling): 7 Orchard and 5 Ironwood binding signatures and 16 Orchard and 14
+  Ironwood spend authorization signatures verify, along with their transparent and Sapling signatures; a one-zatoshi
+  balance or spent-coin change, another message, S + q or swapped action signatures break them. v7: the Orchard
+  and Ironwood vectors re-signed with our own commitments and keys pass the consensus layer; a wrong balance or a
+  wrong key for one action is rejected with exactly that rule. 18 deliberate bugs in this code and its wiring
+  (sign choices, isogeny constant, Z, encoding checks, hash personalization, balance sign, bundle type, indices)
+  each fail at least one test.
 - Mutation checks: restoring the rc.0 v7 personalization (ZTxAuthTransHash) fails 15 tests; committing the v6
   anchor in the effecting digests fails 24.
 - Not covered: the Zakura frozen vectors (built under an earlier draft without the PQ transparent lists; the current
   parser rejects them, which a test pins), v4 and older, consensus checks for v5/v6.
 - Next: run on real Mainnet v7 transactions after NU8 activates (17 Dec) and compare txids with Zebra.
 
-Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; one runtime dependency,
-@noble/hashes 1.8.0 for BLAKE2b; TypeScript only for the type-check).
+Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; runtime dependencies
+@noble/hashes 1.8.0 for BLAKE2b and @noble/curves 1.9.7 for secp256k1, Jubjub and Pallas arithmetic; TypeScript only
+for the type-check).
 
 Sources (fetched 15 Dec 2026):
 - spec/zip-0244.rst, spec/zip-0225.rst, spec/zip-0248.rst, spec/zip-0230.rst, spec/zip-0229.md, spec/zip-0273.md from zcash/zips @ 20c811e6a683d5e637c354e82f4de51a7e3cfb1d
 - vectors/zip_0244.json, zip_0248*.json, ironwood_v6_tx_hash.json from zcash/zcash-test-vectors @ 6a879331667069e13b206aef42d8713fc9011ecf
+- iso-Pallas constants from zcash/pasta_curves main src/curves.rs; vectors/orchard_generators.json from zcash/orchard
+  main src/constants/fixed_bases/ (fetched 16 Dec 2026)
+- vectors/mainnet_v5.json, vectors/mainnet_orchard.json: Zcash Mainnet read via api.blockchair.com (15-16 Dec 2026)

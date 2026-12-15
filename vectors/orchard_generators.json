@@ -1,0 +1,14 @@
+{
+  "source": "zcash/orchard main, src/constants/fixed_bases/{spend_auth_g,value_commit_v,value_commit_r}.rs, GENERATOR (x, y) as little-endian field representations; read 2026-12-16. Each file's test derives it as pallas::Point::hash_to_curve(personalization)(message).",
+  "generators": [
+    { "name": "G (spend authorization)", "domain": "z.cash:Orchard", "message": "G",
+      "x": "63c975b884721a8d0ca1707be30c7f0c5f445f3e7c188d3b06d6f128b3235537",
+      "y": "c93b0c7b813ee34cd8bd05c0fe14c9dffb24d6fefcbc107bdb661adf7f35d01a" },
+    { "name": "V (value commitment value base)", "domain": "z.cash:Orchard-cv", "message": "v",
+      "x": "6743f93a6ebda72a8c7c5a2b7fa304fe32b29b4f706aa8f7420f3d8e7a59702f",
+      "y": "8ef25aaf7ec413a4dbe3ffa766a79e1d426c6d13637f911eaf19193169510e2d" },
+    { "name": "R (value commitment randomness base, binding signatures)", "domain": "z.cash:Orchard-cv", "message": "r",
+      "x": "915a3c8868c6c30e2f8090ee45d76e4048208dea5b23664fbb09a40f5544f407",
+      "y": "cad972a7c8462f0e468192f3f1299227c2b76fe4c92c56218c6226af77671324" }
+  ]
+}
