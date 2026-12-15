@@ -2,7 +2,7 @@
 // (spec/zip-0244.rst), recording every intermediate node so a mismatch can be located.
 import { blake2b } from '@noble/hashes/blake2b';
 import { compactSize, concat, fromHex, i64le, toHex } from './bytes.ts';
-import type { TxV5 } from './tx.ts';
+import type { OrchardBundle, TxV5 } from './tx.ts';
 
 const enc = new TextEncoder();
 
@@ -43,8 +43,10 @@ export function txidTree(tx: TxV5): DigestTree {
     } else {
       const anchor = s.anchor!;
       const c = rec('sapling_spends_compact_digest', H(P('ZTxIdSSpendCHash'), ...s.spends.map((x) => x.nullifier)));
-      const n = rec('sapling_spends_noncompact_digest',
-        H(P('ZTxIdSSpendNHash'), ...s.spends.flatMap((x) => [x.cv, anchor, x.rk])));
+      // v6 (ZIP 229) moves the anchor to authorizing data and changes the personalization.
+      const n = rec('sapling_spends_noncompact_digest', tx.version === 6
+        ? H(P('ZTxIdSSpendNH_v6'), ...s.spends.flatMap((x) => [x.cv, x.rk]))
+        : H(P('ZTxIdSSpendNHash'), ...s.spends.flatMap((x) => [x.cv, anchor, x.rk])));
       spends = H(P('ZTxIdSSpendsHash'), c, n);
     }
     rec('sapling_spends_digest', spends);
@@ -65,22 +67,11 @@ export function txidTree(tx: TxV5): DigestTree {
   }
   rec('sapling_digest', sapling);
 
-  let orchard: Uint8Array;
-  const o = tx.orchard;
-  if (!o) {
-    orchard = H(P('ZTxIdOrchardHash'));
-  } else {
-    const c = rec('orchard_actions_compact_digest', H(P('ZTxIdOrcActCHash'),
-      ...o.actions.flatMap((a) => [a.nullifier, a.cmx, a.ephemeralKey, a.encCiphertext.subarray(0, 52)])));
-    const m = rec('orchard_actions_memos_digest', H(P('ZTxIdOrcActMHash'),
-      ...o.actions.map((a) => a.encCiphertext.subarray(52, 564))));
-    const n = rec('orchard_actions_noncompact_digest', H(P('ZTxIdOrcActNHash'),
-      ...o.actions.flatMap((a) => [a.cv, a.rk, a.encCiphertext.subarray(564), a.outCiphertext])));
-    orchard = H(P('ZTxIdOrchardHash'), c, m, n, o.flags, o.valueBalance, o.anchor);
-  }
-  rec('orchard_digest', orchard);
+  const orchard = rec('orchard_digest', orchardProtocolDigest(tx.orchard, tx.version === 6 ? ORCHARD_V6 : ORCHARD_V5, 'orchard', rec));
+  const ironwood = tx.version === 6
+    ? [rec('ironwood_digest', orchardProtocolDigest(tx.ironwood, IRONWOOD_V6, 'ironwood', rec))] : [];
 
-  const digest = H(concat(P('ZcashTxHash_'), tx.consensusBranchId), header, transparent, sapling, orchard);
+  const digest = H(concat(P('ZcashTxHash_'), tx.consensusBranchId), header, transparent, sapling, orchard, ...ironwood);
   rec('txid_digest', digest);
   return { digest, nodes };
 }
@@ -92,17 +83,20 @@ export function authTree(tx: TxV5): DigestTree {
   const scripts = rec('transparent_scripts_digest', H(P('ZTxAuthTransHash'), ...tx.vin.map((i) => i.scriptSig)));
 
   const s = tx.sapling;
+  const v6 = tx.version === 6;
+  const sPers = P(v6 ? 'ZTxAuthSapliH_v6' : 'ZTxAuthSapliHash');
   const sapling = rec('sapling_auth_digest', s
-    ? H(P('ZTxAuthSapliHash'), ...s.spends.map((x) => x.zkproof), ...s.spends.map((x) => x.spendAuthSig),
-      ...s.outputs.map((x) => x.zkproof), s.bindingSig)
-    : H(P('ZTxAuthSapliHash')));
+    ? H(sPers, ...s.spends.map((x) => x.zkproof), ...s.spends.map((x) => x.spendAuthSig),
+      ...s.outputs.map((x) => x.zkproof), s.bindingSig, ...(v6 && s.anchor ? [s.anchor] : []))
+    : H(sPers));
 
-  const o = tx.orchard;
-  const orchard = rec('orchard_auth_digest', o
-    ? H(P('ZTxAuthOrchaHash'), o.proofs, ...o.actions.map((a) => a.spendAuthSig), o.bindingSig)
-    : H(P('ZTxAuthOrchaHash')));
+  const orchardAuth = (b: OrchardBundle | null, pers: string) => b
+    ? H(P(pers), b.proofs, ...b.actions.map((a) => a.spendAuthSig), b.bindingSig, ...(v6 ? [b.anchor] : []))
+    : H(P(pers));
+  const orchard = rec('orchard_auth_digest', orchardAuth(tx.orchard, v6 ? 'ZTxAuthOrchaH_v6' : 'ZTxAuthOrchaHash'));
+  const ironwood = v6 ? [rec('ironwood_auth_digest', orchardAuth(tx.ironwood, 'ZTxAuthIrnwdH_v6'))] : [];
 
-  const digest = H(concat(P('ZTxAuthHash_'), tx.consensusBranchId), scripts, sapling, orchard);
+  const digest = H(concat(P('ZTxAuthHash_'), tx.consensusBranchId), scripts, sapling, orchard, ...ironwood);
   rec('auth_digest', digest);
   return { digest, nodes };
 }
@@ -133,6 +127,7 @@ export function signatureDigest(
   const header = rec('header_digest', node('header_digest'));
   const sapling = rec('sapling_digest', node('sapling_digest'));
   const orchard = rec('orchard_digest', node('orchard_digest'));
+  const ironwood = tx.version === 6 ? [rec('ironwood_digest', node('ironwood_digest'))] : [];
 
   let transparent: Uint8Array;
   if (isCoinbase(tx) || tx.vin.length === 0) {
@@ -181,7 +176,25 @@ export function signatureDigest(
   }
   rec('transparent_sig_digest', transparent);
 
-  const digest = H(concat(P('ZcashTxHash_'), tx.consensusBranchId), header, transparent, sapling, orchard);
+  const digest = H(concat(P('ZcashTxHash_'), tx.consensusBranchId), header, transparent, sapling, orchard, ...ironwood);
   rec('signature_digest', digest);
   return { digest, nodes };
+}
+
+interface OrchardPers { effects: string; c: string; m: string; n: string; withAnchor: boolean }
+const ORCHARD_V5: OrchardPers = { effects: 'ZTxIdOrchardHash', c: 'ZTxIdOrcActCHash', m: 'ZTxIdOrcActMHash', n: 'ZTxIdOrcActNHash', withAnchor: true };
+const ORCHARD_V6: OrchardPers = { effects: 'ZTxIdOrchardH_v6', c: 'ZTxIdOrcActCHash', m: 'ZTxIdOrcActMHash', n: 'ZTxIdOrcActNHash', withAnchor: false };
+const IRONWOOD_V6: OrchardPers = { effects: 'ZTxIdIronwd_H_v6', c: 'ZTxIdIrnActCH_v6', m: 'ZTxIdIrnActMH_v6', n: 'ZTxIdIrnActNH_v6', withAnchor: false };
+
+/** orchard_digest (v5, v6) or ironwood_digest_v6: same shape, per-pool personalizations; v6 omits the anchor. */
+function orchardProtocolDigest(
+  o: OrchardBundle | null, pers: OrchardPers, prefix: string, rec: (n: string, d: Uint8Array) => Uint8Array,
+): Uint8Array {
+  if (!o) return H(P(pers.effects));
+  const c = rec(`${prefix}_actions_compact_digest`, H(P(pers.c),
+    ...o.actions.flatMap((a) => [a.nullifier, a.cmx, a.ephemeralKey, a.encCiphertext.subarray(0, 52)])));
+  const m = rec(`${prefix}_actions_memos_digest`, H(P(pers.m), ...o.actions.map((a) => a.encCiphertext.subarray(52, 564))));
+  const n = rec(`${prefix}_actions_noncompact_digest`, H(P(pers.n),
+    ...o.actions.flatMap((a) => [a.cv, a.rk, a.encCiphertext.subarray(564), a.outCiphertext])));
+  return H(P(pers.effects), c, m, n, o.flags, o.valueBalance, ...(pers.withAnchor ? [o.anchor] : []));
 }

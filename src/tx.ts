@@ -18,14 +18,18 @@ export interface OrchardBundle {
   actions: OrchardAction[]; flags: Uint8Array; valueBalance: Uint8Array; anchor: Uint8Array; proofs: Uint8Array; bindingSig: Uint8Array;
 }
 export interface TxV5 {
-  version: 5;
+  version: 5 | 6;
   header: Uint8Array; versionGroupId: Uint8Array; consensusBranchId: Uint8Array; lockTime: Uint8Array; expiryHeight: Uint8Array;
   vin: TxIn[]; vout: TxOut[];
   sapling: SaplingBundle | null;
   orchard: OrchardBundle | null;
+  /** v6 only (ZIP 229): the Ironwood component, same encoding as Orchard. Always null for v5. */
+  ironwood: OrchardBundle | null;
 }
+/** v5 (ZIP 225) or v6 (ZIP 229) transaction. */
+export type Tx = TxV5;
 
-const V5_VERSION_GROUP_ID = 0x26a7270a;
+const VERSION_GROUP_IDS: Record<number, number> = { 5: 0x26a7270a, 6: 0xd884b698 };
 
 export interface ParseOptions {
   /** Enforce the consensus size of proofsOrchard (2720 + 2272 * nActions). The ZIP 244 test vectors use
@@ -39,10 +43,12 @@ export function parseTx(buf: Uint8Array, opts: ParseOptions = {}): TxV5 {
   const h = new DataView(header.buffer, header.byteOffset, 4).getUint32(0, true);
   const overwintered = (h >>> 31) === 1;
   const version = h & 0x7fffffff;
-  if (!overwintered || version !== 5) throw new Error(`unsupported transaction version ${version}${overwintered ? '' : ' (not overwintered)'}`);
+  if (!overwintered || (version !== 5 && version !== 6)) {
+    throw new Error(`unsupported transaction version ${version}${overwintered ? '' : ' (not overwintered)'}`);
+  }
   const versionGroupId = r.bytes(4);
   const vgid = new DataView(versionGroupId.buffer, versionGroupId.byteOffset, 4).getUint32(0, true);
-  if (vgid !== V5_VERSION_GROUP_ID) throw new Error(`wrong version group id 0x${vgid.toString(16)} for v5`);
+  if (vgid !== VERSION_GROUP_IDS[version]) throw new Error(`wrong version group id 0x${vgid.toString(16)} for v${version}`);
   const consensusBranchId = r.bytes(4);
   const lockTime = r.bytes(4);
   const expiryHeight = r.bytes(4);
@@ -75,6 +81,14 @@ export function parseTx(buf: Uint8Array, opts: ParseOptions = {}): TxV5 {
     };
   }
 
+  const orchard = readOrchardProtocol(r, opts, 'Orchard', version === 6);
+  const ironwood = version === 6 ? readOrchardProtocol(r, opts, 'Ironwood', true) : null;
+
+  if (r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
+  return { version: version as 5 | 6, header, versionGroupId, consensusBranchId, lockTime, expiryHeight, vin, vout, sapling, orchard, ironwood };
+}
+
+function readOrchardProtocol(r: Reader, opts: ParseOptions, pool: string, strictFlags: boolean): OrchardBundle | null {
   const nActions = r.compactSize();
   const actParts = [];
   for (let i = 0; i < nActions; i++) {
@@ -83,19 +97,17 @@ export function parseTx(buf: Uint8Array, opts: ParseOptions = {}): TxV5 {
       encCiphertext: r.bytes(580), outCiphertext: r.bytes(80),
     });
   }
-  let orchard: OrchardBundle | null = null;
-  if (nActions > 0) {
-    const flags = r.bytes(1);
-    const valueBalance = r.bytes(8);
-    const anchor = r.bytes(32);
-    const proofLen = r.compactSize();
-    if (opts.strictProofSize && proofLen !== 2720 + 2272 * nActions) throw new Error(`sizeProofsOrchard ${proofLen} != 2720 + 2272 * ${nActions}`);
-    const proofs = r.bytes(proofLen);
-    const sigs = actParts.map(() => r.bytes(64));
-    const bindingSig = r.bytes(64);
-    orchard = { actions: actParts.map((a, i) => ({ ...a, spendAuthSig: sigs[i] })), flags, valueBalance, anchor, proofs, bindingSig };
+  if (nActions === 0) return null;
+  const flags = r.bytes(1);
+  if (strictFlags && (flags[0] & ~0x07) !== 0) throw new Error(`${pool} flags have reserved bits set`);
+  const valueBalance = r.bytes(8);
+  const anchor = r.bytes(32);
+  const proofLen = r.compactSize();
+  if (opts.strictProofSize && proofLen !== 2720 + 2272 * nActions) {
+    throw new Error(`sizeProofs${pool} ${proofLen} != 2720 + 2272 * ${nActions}`);
   }
-
-  if (r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
-  return { version: 5, header, versionGroupId, consensusBranchId, lockTime, expiryHeight, vin, vout, sapling, orchard };
+  const proofs = r.bytes(proofLen);
+  const sigs = actParts.map(() => r.bytes(64));
+  const bindingSig = r.bytes(64);
+  return { actions: actParts.map((a, i) => ({ ...a, spendAuthSig: sigs[i] })), flags, valueBalance, anchor, proofs, bindingSig };
 }

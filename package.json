@@ -9,9 +9,14 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@noble/hashes": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.0",
+    "typescript": "5.9.3"
   }
 }
