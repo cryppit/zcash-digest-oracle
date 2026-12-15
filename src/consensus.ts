@@ -1,11 +1,13 @@
 // v7 consensus checks (ZIP 248 'Consensus Rules', the NU6.3 rules of ZIP 229 that apply to v7, and ZIP 273).
 // Stateless rules need only the transaction. Chain-context rules run only for the values the caller supplies.
-// Transparent P2PKH signatures (with the SIGHASH_ALL hash_type rule) are checked when the spent coins are supplied.
-// Not checked here: proofs, shielded and PQ signatures, scripts other than P2PKH, coin existence and coin kinds,
-// lock time, and block-level rules (fee totals across a block, coinbase position). verdictV7 lists what it skipped.
+// Signatures are checked when the spent coins are supplied (empty lists for a transaction without transparent inputs):
+// transparent P2PKH (with the SIGHASH_ALL hash_type rule), and Sapling binding and spend authorization signatures.
+// Not checked here: proofs, Orchard-protocol and PQ signatures, scripts other than
+// P2PKH, coin existence and coin kinds, lock time, and block-level rules (fee totals across a block, coinbase position). verdictV7 lists what it skipped.
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';
 import { checkTransparentSignaturesV7 } from './transparent.ts';
+import { checkSaplingV7 } from './sapling.ts';
 
 const MAX_MONEY = 2_100_000_000_000_000n;
 const ASSIGNED_LOCKBOXES = new Set([0, 1]); // Lockbox Identifier Registry
@@ -183,7 +185,17 @@ function consensusReport(tx: TxV7, ctx: ChainContext): { violations: Violation[]
   }
   if (t && t.pqInputs.length > 0 && !ctx.spent) unchecked.push(`PQ input signatures (${t.pqInputs.length})`);
   if (t && t.inputs.length + t.pqInputs.length > 0) unchecked.push('that the spent coins exist and are unspent');
-  if (s || tx.orchard || tx.ironwood) unchecked.push('proofs', 'shielded signatures (spend authorization and binding)');
+  if (s?.auth) {
+    if (ctx.spent) {
+      const sap = checkSaplingV7(tx, ctx.spent);
+      out.push(...sap.violations);
+      unchecked.push(...sap.unchecked);
+    } else {
+      unchecked.push('Sapling binding and spend authorization signatures (no spent coins supplied)');
+    }
+  }
+  if (tx.orchard?.auth || tx.ironwood?.auth) unchecked.push('Orchard-protocol signatures (spend authorization and binding)');
+  if (s || tx.orchard || tx.ironwood) unchecked.push('proofs');
   return { violations: out, unchecked };
 }
 
