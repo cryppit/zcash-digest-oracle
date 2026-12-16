@@ -154,7 +154,7 @@ As of 16 Dec 2026: 438 tests, strict type-check clean.
   wrong key for one action is rejected with exactly that rule. 18 deliberate bugs in this code and its wiring
   (sign choices, isogeny constant, Z, encoding checks, hash personalization, balance sign, bundle type, indices)
   each fail at least one test.
-- Mutation checks: restoring the rc.0 v7 personalization (ZTxAuthTransHash) fails 15 tests; committing the v6
+- Mutation checks: restoring the rc.0 v7 personalization (ZTxAuthTransHash) fails 16 tests; committing the v6
   anchor in the effecting digests fails 24.
 - Not covered: the Zakura frozen vectors (built under an earlier draft without the PQ transparent lists; the current
   parser rejects them, which a test pins), v4 and older, consensus checks for v5/v6.
