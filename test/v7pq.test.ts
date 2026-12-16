@@ -65,3 +65,14 @@ test('v7 PQ input: another key\'s signature, or a coin committing to another bod
 test('v7 PQ input: without spent coins the PQ signatures are listed as unchecked', () => {
   assert.ok(verdictV7(good).unchecked.some((u) => u.includes('PQ input signatures')));
 });
+
+test('v7 PQ input: the full verdict runs PQ signatures for a transaction with no legacy inputs', () => {
+  // Regression: the consensus layer ran transparent signature checks only when legacy inputs existed, so a PQ-only
+  // transaction with a bad signature was accepted by verdictV7 (found by test/describe.test.ts, 16 Dec).
+  const byOther = verdictV7(signed(other), { spent: spentFor(signer.publicKey) });
+  assert.ok(byOther.violations.some((v) => v.rule === 'pq-spend-failed' && /pq-null-fail/.test(v.detail)), JSON.stringify(byOther.violations));
+  assert.equal(byOther.accepted, false);
+  const ok = verdictV7(good, { spent: spentFor(signer.publicKey) });
+  assert.equal(ok.accepted, true);
+  assert.deepEqual(ok.violations, []);
+});

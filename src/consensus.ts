@@ -176,17 +176,17 @@ function consensusReport(tx: TxV7, ctx: ChainContext): { violations: Violation[]
     if (delta(T.transparent) !== ins - outs) bad('transparent-delta', `transparent delta ${delta(T.transparent)} != inputs ${ins} - outputs ${outs}`);
   }
 
-  // Signatures and what is left unchecked.
-  if (t && t.inputs.length > 0) {
+  // Signatures and what is left unchecked. Legacy and PQ inputs both: a transaction may have only PQ inputs.
+  if (t && t.inputs.length + t.pqInputs.length > 0) {
     if (ctx.spent) {
       const sigs = checkTransparentSignaturesV7(tx, ctx.spent);
       out.push(...sigs.violations);
       unchecked.push(...sigs.unchecked);
     } else {
-      unchecked.push('transparent signatures (no spent coins supplied)');
+      if (t.inputs.length > 0) unchecked.push('transparent signatures (no spent coins supplied)');
+      if (t.pqInputs.length > 0) unchecked.push(`PQ input signatures (${t.pqInputs.length})`);
     }
   }
-  if (t && t.pqInputs.length > 0 && !ctx.spent) unchecked.push(`PQ input signatures (${t.pqInputs.length})`);
   if (t && t.inputs.length + t.pqInputs.length > 0) unchecked.push('that the spent coins exist and are unspent');
   if (s?.auth) {
     if (ctx.spent) {
@@ -219,7 +219,7 @@ export interface VerdictV7 {
   violations: Violation[];
   /** What this verdict did not check for this transaction (so 'accepted' means accepted by the checks that ran). */
   unchecked: string[];
-  /** Hex txid when computable (empty if parsing failed or an unknown bundle needs a supplied digest). */
+  /** Hex txid as explorers and RPC show it (the hash's bytes reversed); empty if parsing failed or an unknown bundle needs a supplied digest. */
   txid: string;
 }
 
@@ -234,7 +234,7 @@ export function verdictV7(bytes: Uint8Array, ctx: ChainContext = {}): VerdictV7 
   }
   const { violations, unchecked } = consensusReport(tx, ctx);
   let txid = '';
-  try { txid = toHex(txidV7(tx).digest); } catch { /* unknown bundle without a supplied digest */ }
+  try { txid = toHex(txidV7(tx).digest.slice().reverse()); } catch { /* unknown bundle without a supplied digest */ }
   const accepted = violations.length === 0;
   return { parsed: true, stage: accepted ? 'accepted' : 'consensus', accepted, violations, unchecked, txid };
 }

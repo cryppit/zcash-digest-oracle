@@ -63,6 +63,10 @@ test('a spent PQ coin one zatoshi different, or one flipped signature byte, make
   const r = checkTransparentSignaturesV7(tx, bumped);
   assert.equal(r.verified, 0);
   assert.equal(r.violations.length, 3);
+  // The full verdict reports them too (the transaction has no legacy inputs).
+  const v = verdictV7(fromHex(x.hex), { spent: bumped });
+  assert.equal(v.accepted, false);
+  assert.equal(v.violations.filter((w) => w.rule === 'pq-spend-failed').length, 3);
   // Find the last PQ input's script in the raw bytes, and flip a byte 1,000 bytes into its first argument (its signature).
   const raw = fromHex(x.hex);
   const script = tx.transparent!.auth!.pqInputs[2].scriptSig;
