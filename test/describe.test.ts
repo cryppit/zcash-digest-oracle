@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, type SpentJson } from '../tools/describe.ts';
 
@@ -30,8 +32,13 @@ test('describe: a Testnet v7 PQ spend without its spent coins is accepted, with 
 
 test('describe: with the spent coins, its Bonsai signature is checked; a wrong coin value is a violation', () => {
   // The coin it spends: output 0 of its only PQ input's prevout, read from the fixture.
-  const spent: SpentJson = JSON.parse(execFileSync('node', [new URL('../tools/describe.ts', import.meta.url).pathname, '--spent-for', pqTx.hex,
-    ...tn.prevouts.flatMap((p) => ['--prevout', p.hex]), ...tn.transactions.flatMap((p) => ['--prevout', p.hex])], { maxBuffer: 1 << 26 }).toString());
+  // Through files, as a user with large transactions would: Linux limits one command-line argument to 128 KiB.
+  const dir = mkdtempSync(join(tmpdir(), 'describe-'));
+  const file = (name: string, hex: string) => { const f = join(dir, name); writeFileSync(f, hex); return f; };
+  const prev = [...tn.prevouts, ...tn.transactions].flatMap((p, i) => ['--prevout', file(`prev${i}.hex`, p.hex)]);
+  const spent: SpentJson = JSON.parse(execFileSync('node', [new URL('../tools/describe.ts', import.meta.url).pathname, '--spent-for',
+    file('tx.hex', pqTx.hex), ...prev], { maxBuffer: 1 << 26 }).toString());
+  rmSync(dir, { recursive: true });
   assert.equal(spent.pq.length, 1);
   const ok = describe(pqTx.hex, spent);
   assert.deepEqual(ok.verdict?.violations, []);
