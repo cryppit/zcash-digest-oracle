@@ -70,9 +70,11 @@ Status (16 Dec 2026), 438 tests, strict type-check clean:
   disabled and reserved opcodes in unexecuted branches), each mutated at one point half the time. Every spend goes
   through our interpreter and through the full input checker with its fast paths. 200,000 spends over five seeds
   (41,059 valid, 32,735 false, the rest over 40 distinct error kinds): zero disagreements on either path. Of 18
-  deliberate bugs in the interpreter and fast paths, the comparison catches 16 and the unit tests 18; it found the
+  deliberate bugs in the interpreter and fast paths, the unit tests catch all 18 and the comparison 17. It found the
   one the unit tests had missed (more signatures than keys in CHECKMULTISIG is a script failure, not a false result
-  that OP_NOT could turn true), now a unit test. The two it misses change only the error code, never the verdict.
+  that OP_NOT could turn true), now a unit test; that input is rare, so one 40,000-spend seed caught it and another
+  did not. The one it never catches (the multisig fast path treating non-strict DER as false rather than an abort)
+  changes only the error code: in that fixed pattern nothing can turn the false into success.
   Unreachable through the P2SH pattern: a missing redeem script (the pattern pops an item before that rule applies).
 - Public keys, hybrid ones included (src/script.ts parsePubKey): read as Zebra 8.0.0 reads them. zcash_script 0.7.0
   passes any nonempty key to secp256k1 0.33.1 PublicKey::from_slice, which hands the bytes unchanged to
