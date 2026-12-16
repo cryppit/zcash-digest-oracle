@@ -60,6 +60,20 @@ Status (16 Dec 2026), 438 tests, strict type-check clean:
   deliberate bugs (number sign and size, CLTV kind/boundary/finality, limits, push size, disabled and bad opcodes,
   conditionals, stack ops, arithmetic, signature rules, P2SH flow, wiring) each fail a test.
   Reported unchecked: CLTV when no lock time is supplied.
+- Head-to-head with zcash_script 0.7.0 for legacy scripts (tools/legacy-diff.ts, harness
+  tools/pq-diff-harness/src/bin/legacy.rs on the crate with secp256k1 0.33.1 / secp256k1-sys 0.14.1, the versions in
+  Zebra 8.0.0's lock file, called as Zebra calls it: script::Raw::eval with flags P2SH | CHECKLOCKTIMEVERIFY, plus
+  SigHashAllOnly for v7). Generated spends with real ECDSA signatures (every hash type, high S, padded and junk DER;
+  compressed, uncompressed, hybrid, wrong-parity and invalid keys): P2PKH, pay-to-key, bare and P2SH multisig, HTLCs
+  with CLTV (lock times up to 4,294,967,296), P2SH hash locks, random scripts, the interpreter's limits at their
+  boundaries (201 operations, 1,000 items, 10,000-byte scripts, 520-byte pushes) and edge values (negative zero,
+  disabled and reserved opcodes in unexecuted branches), each mutated at one point half the time. Every spend goes
+  through our interpreter and through the full input checker with its fast paths. 200,000 spends over five seeds
+  (41,059 valid, 32,735 false, the rest over 40 distinct error kinds): zero disagreements on either path. Of 18
+  deliberate bugs in the interpreter and fast paths, the comparison catches 16 and the unit tests 18; it found the
+  one the unit tests had missed (more signatures than keys in CHECKMULTISIG is a script failure, not a false result
+  that OP_NOT could turn true), now a unit test. The two it misses change only the error code, never the verdict.
+  Unreachable through the P2SH pattern: a missing redeem script (the pattern pops an item before that rule applies).
 - Public keys, hybrid ones included (src/script.ts parsePubKey): read as Zebra 8.0.0 reads them. zcash_script 0.7.0
   passes any nonempty key to secp256k1 0.33.1 PublicKey::from_slice, which hands the bytes unchanged to
   libsecp256k1's ec_pubkey_parse (secp256k1-sys 0.14.1, the versions in Zebra 8.0.0's Cargo.lock). That accepts

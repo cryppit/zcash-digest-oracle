@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-zcash_script = { version = "=0.7.0", default-features = false, features = ["std"] }
+zcash_script = { version = "=0.7.0", default-features = false, features = ["std", "signature-validation"] }

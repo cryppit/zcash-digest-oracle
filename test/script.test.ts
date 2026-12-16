@@ -211,6 +211,10 @@ test('CHECKSIG / CHECKSIGVERIFY / CHECKMULTISIGVERIFY inside general scripts', (
   assert.deepEqual(run(concat(new Uint8Array(180).fill(OP.NOP), ms)), ['01']);
   fails(concat(new Uint8Array(181).fill(OP.NOP), ms), 'op-count');
   fails(S(OP[0], fromHex('15'), OP.CHECKMULTISIG), 'pubkey-count', [new Uint8Array()]);
+  // More signatures than keys fails the script (SIG_COUNT); it is not a false result that OP_NOT could turn true.
+  // Found by the head-to-head with zcash_script (tools/legacy-diff.ts), which no earlier test covered.
+  fails(S(OP[2], P1, OP[1], OP.CHECKMULTISIG, OP.NOT), 'sig-count', [new Uint8Array(), sig(K1), sig(K1)]);
+  fails(S(OP[2], P1, OP[1], OP.CHECKMULTISIG, OP.NOT), 'sig-count', [new Uint8Array(), new Uint8Array(), new Uint8Array()]);
 });
 
 // An atomic-swap HTLC, the shape seen on Mainnet: IF <lock> CLTV DROP <refund key> CHECKSIG ELSE SIZE 32 EQUALVERIFY
