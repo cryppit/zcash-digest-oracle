@@ -150,6 +150,31 @@ As of 16 Dec 2026: 442 tests, strict type-check clean.
 - Next: run on real Mainnet v7 transactions after NU8 activates (17 Dec), PQ spends included, and compare txids with
   Zebra.
 
+## Whole blocks (src/block.ts, src/equihash.ts, tools/check-block.ts)
+
+- Header (protocol spec §7.6): 1,487 bytes; block hash = SHA-256d of the header. Equihash n = 200, k = 9 (§7.6.1):
+  512 indices of 21 bits, BLAKE2b personalised "ZcashPoW" || n || k over the first 140 header bytes, a 20-bit
+  collision at each of the 9 levels, the smaller index on the left, distinct indices, all 200 bits zero at the root.
+  Target (§7.7.4): compact bits as in Bitcoin, at most the Mainnet limit 0x0007ff…ff, SHA-256d read little-endian.
+- Roots: the merkle root of txids (Bitcoin style, odd levels repeat their last node); hashAuthDataRoot (ZIP 244: height
+  ceil(log2 n), zero-padded, "ZcashAuthDatHash"), with v7 leaves as ZIP 248 defines them. hashBlockCommitments itself
+  needs the ZIP 221 chain history root, which no explorer we use publishes, so it is listed as unchecked.
+- Block rules: size at most 2,000,000 bytes; the coinbase first and only first; the coinbase height (BIP 34 push for
+  v5/v6, the coinbase bundle's blockHeight for v7) and a v5/v6 coinbase's nExpiryHeight equal the block height; no
+  duplicate txid, spent outpoint or nullifier (per pool) inside the block; every transaction carries the branch ID of
+  its height (Mainnet: NU6.3 0x37a5165b from 3,428,143, NU7 0x77190ad9 from 3,543,405, NU8 0x42e13092 from 3,685,000);
+  each v7 transaction's own consensus rules.
+- Checked on real Mainnet blocks 3,682,000, 3,682,568 and 3,682,581 (vectors/mainnet_blocks.json, 23 transactions):
+  raw blocks from Blockchair; block hash, previous hash, bits, merkle root and every txid equal to a second explorer
+  (Zecblock); Equihash and target valid. Live runs of tools/check-block.ts on blocks 3,682,610–3,682,620 agreed with
+  both explorers.
+- A changed output value breaks the merkle root; a changed coinbase script keeps the txids (scripts are authorizing
+  data) and moves only the auth data root; a swapped coinbase, a wrong height, a broken solution bit, a changed nonce
+  or time, swapped solution halves and a harder target are each caught. Removing any one Equihash rule (collision,
+  order, distinct indices, zero root) or the merkle odd-node rule or the auth tree's zero padding fails a test.
+- Not checked: the difficulty adjustment and the chain history root (they need earlier blocks), fees and the miner's
+  reward and funding streams (they need the spent coins), the signature-operation count, zero-knowledge proofs.
+
 Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; runtime dependencies
 @noble/hashes 1.8.0 for BLAKE2b and @noble/curves 1.9.7 for secp256k1, Jubjub and Pallas arithmetic; TypeScript only
 for the type-check).

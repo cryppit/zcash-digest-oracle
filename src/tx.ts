@@ -38,6 +38,15 @@ export interface ParseOptions {
 }
 
 export function parseTx(buf: Uint8Array, opts: ParseOptions = {}): TxV5 {
+  return parseTxAt(buf, opts, false).tx;
+}
+
+/** Parse the transaction at the start of `buf` and say how many bytes it takes (for reading a block's transactions). */
+export function parseTxPrefix(buf: Uint8Array, opts: ParseOptions = {}): { tx: TxV5; length: number } {
+  return parseTxAt(buf, opts, true);
+}
+
+function parseTxAt(buf: Uint8Array, opts: ParseOptions, trailing: boolean): { tx: TxV5; length: number } {
   const r = new Reader(buf);
   const header = r.bytes(4);
   const h = new DataView(header.buffer, header.byteOffset, 4).getUint32(0, true);
@@ -84,8 +93,8 @@ export function parseTx(buf: Uint8Array, opts: ParseOptions = {}): TxV5 {
   const orchard = readOrchardProtocol(r, opts, 'Orchard', version === 6);
   const ironwood = version === 6 ? readOrchardProtocol(r, opts, 'Ironwood', true) : null;
 
-  if (r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
-  return { version: version as 5 | 6, header, versionGroupId, consensusBranchId, lockTime, expiryHeight, vin, vout, sapling, orchard, ironwood };
+  if (!trailing && r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
+  return { tx: { version: version as 5 | 6, header, versionGroupId, consensusBranchId, lockTime, expiryHeight, vin, vout, sapling, orchard, ironwood }, length: r.pos };
 }
 
 function readOrchardProtocol(r: Reader, opts: ParseOptions, pool: string, strictFlags: boolean): OrchardBundle | null {

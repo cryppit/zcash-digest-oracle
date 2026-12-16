@@ -220,6 +220,15 @@ function decodeOrchardProtocol(effects: Uint8Array, auth: Uint8Array | null, poo
 }
 
 export function parseV7(buf: Uint8Array, opts: ParseV7Options = {}): TxV7 {
+  return parseV7At(buf, opts, false).tx;
+}
+
+/** Parse the v7 transaction at the start of `buf` and say how many bytes it takes (for reading a block). */
+export function parseV7Prefix(buf: Uint8Array, opts: ParseV7Options = {}): { tx: TxV7; length: number } {
+  return parseV7At(buf, opts, true);
+}
+
+function parseV7At(buf: Uint8Array, opts: ParseV7Options, trailing: boolean): { tx: TxV7; length: number } {
   const decode = opts.decodeBundles ?? true;
   const r = new Reader(buf);
   const headerRaw = buf.subarray(0, 16);
@@ -245,7 +254,8 @@ export function parseV7(buf: Uint8Array, opts: ParseV7Options = {}): TxV7 {
   }
   const effects = readMap(r, 'mEffectBundles', true);
   const auths = readMap(r, 'mAuthBundles', true);
-  if (r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
+  if (!trailing && r.remaining !== 0) throw new Error(`trailing ${r.remaining} bytes after transaction`);
+  const length = r.pos;
 
   const variantOf = new Map<number, number>();
   for (const e of [...valuePoolDeltas, ...effects, ...auths]) {
@@ -261,7 +271,7 @@ export function parseV7(buf: Uint8Array, opts: ParseV7Options = {}): TxV7 {
     version: 7, header, versionGroupId, consensusBranchId, expiryHeight, headerRaw,
     valuePoolDeltas, effects, auths, transparent: null, coinbase: null, sapling: null, orchard: null, ironwood: null,
   };
-  if (!decode) return tx;
+  if (!decode) return { tx, length };
   const eff = (t: number) => effects.find((e) => e.bundleType === t && e.bundleVariant === 0)?.data ?? null;
   const aut = (t: number) => auths.find((e) => e.bundleType === t && e.bundleVariant === 0)?.data ?? null;
   const e0 = eff(0); if (e0) tx.transparent = decodeTransparent(e0, aut(0));
@@ -269,7 +279,7 @@ export function parseV7(buf: Uint8Array, opts: ParseV7Options = {}): TxV7 {
   const e2 = eff(2); if (e2) tx.sapling = decodeSapling(e2, aut(2));
   const e3 = eff(3); if (e3) tx.orchard = decodeOrchardProtocol(e3, aut(3), 'Orchard');
   const e4 = eff(4); if (e4) tx.ironwood = decodeOrchardProtocol(e4, aut(4), 'Ironwood');
-  return tx;
+  return { tx, length };
 }
 
 // ---------- digests ----------

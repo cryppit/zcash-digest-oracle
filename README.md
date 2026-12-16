@@ -9,7 +9,10 @@ Give it a raw transaction and it tells you:
   implementations disagree you can see the first hash that differs;
 - for v7 (NU8), whether the transaction **follows the consensus rules**, and if not, which rule it breaks;
 - with the coins it spends, whether **every signature is valid**: legacy transparent scripts, Sapling, Orchard,
-  Ironwood, and post-quantum (ZIP 273) spends signed with Bonsai (ZIP 274).
+  Ironwood, and post-quantum (ZIP 273) spends signed with Bonsai (ZIP 274);
+- for a whole block: the block hash, the Equihash proof of work and its target, the merkle root of the txids, the auth
+  data root, the coinbase's place and height, the branch ID every transaction must carry at that height, and no
+  outpoint or nullifier spent twice.
 
 It is read-only: it holds no keys, signs nothing and sends nothing. It is not a node and has not been audited.
 
@@ -79,6 +82,21 @@ the coin's value in the JSON by one zatoshi and the verdict becomes:
 ]
 ```
 
+### Check a whole block
+
+`tools/check-block.ts` reads a Mainnet block by height from one explorer (Blockchair, raw block), compares its hash,
+merkle root and txids with a second explorer (Zecblock), and checks the block and every v7 transaction in it:
+
+```sh
+node tools/check-block.ts 3682620              # one block
+node tools/check-block.ts 3685000 --count 20   # the first NU8 blocks
+node tools/check-block.ts block.hex --height H # a raw block from a file, no network
+```
+
+Each block prints one JSON line. The exit status is 1 if any block breaks a rule or the explorers disagree. Blockchair
+runs behind the tip; for a block it does not have yet, the tool reads each raw transaction from Zecblock instead and
+lists the header checks as unchecked.
+
 ### Getting the spent coins
 
 `--spent-for` builds that JSON from the raw transactions whose outputs are being spent (any block explorer that
@@ -126,6 +144,7 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | `src/script.ts` | The transparent script interpreter, as zcash_script 0.7.0 runs it, with the post-quantum rules |
 | `src/transparent.ts` | Checks each transparent input against the coin it spends |
 | `src/pq.ts`, `src/bonsai.ts` | Post-quantum spends (ZIP 273) and Bonsai signature verification (ZIP 274) |
+| `src/block.ts`, `src/equihash.ts` | Whole blocks: header, Equihash and target, merkle and auth data roots, coinbase, branch IDs, double spends |
 | `src/sapling.ts`, `src/orchard.ts` | Sapling, Orchard and Ironwood binding and spend authorization signatures |
 
 ## What it checks, and against what
@@ -138,13 +157,14 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions |
 | Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values |
 | Sapling, Orchard, Ironwood signatures | Real Mainnet transactions |
+| Whole blocks | Real Mainnet blocks: block hashes, merkle roots and every txid agree with a second explorer; Equihash and target valid; each rule broken on purpose is caught |
 
 Each area was also tested by deliberately breaking the code and confirming a test fails. Details, numbers and
 sources: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
-**Not checked:** zero-knowledge proofs; whether the spent coins exist and are unspent; rules that need the whole
-block (fee totals, the coinbase's position, the block's signature-operation count); a timelock script when no lock
-time is supplied.
+**Not checked:** zero-knowledge proofs; whether the spent coins exist and are unspent; rules that need earlier blocks
+(the difficulty adjustment, the chain history root inside `hashBlockCommitments`); fee totals and the miner's reward
+(they need the spent coins); the block's signature-operation count; a timelock script when no lock time is supplied.
 
 ## Reproduce the head-to-head with zcash_script
 
@@ -164,8 +184,8 @@ spend count and a seed: the same seed gives the same spends.
 
 ```
 src/        the implementation
-test/       442 tests (npm test)
-tools/      describe.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
+test/       472 tests (npm test)
+tools/      describe.ts, check-block.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
 vectors/    official test vectors, real Mainnet and Testnet transactions, recorded library outputs
 examples/   the transaction and spent coins used above
 spec/       the ZIP texts it is written from
