@@ -2,7 +2,7 @@
   "name": "zcash-digest-oracle",
   "version": "0.0.0",
   "private": true,
-  "description": "Independent TypeScript implementation of Zcash transaction digests (ZIP 244, ZIP 248) with every intermediate hash, for differential checks against node implementations.",
+  "description": "Independent TypeScript implementation of Zcash transaction digests (ZIP 244, 229, 248) and v7 transaction checks, with every intermediate hash, for differential checks against node implementations.",
   "type": "module",
   "license": "MIT",
   "engines": {

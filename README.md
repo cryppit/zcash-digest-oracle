@@ -1,10 +1,23 @@
-# zcash-digest-oracle (local, not published)
+# zcash-digest-oracle
 
-An independent TypeScript implementation of Zcash transaction digests, written from the ZIP text rather than
-ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
-recorded, so when two implementations disagree the first differing node is visible.
+An independent TypeScript implementation of Zcash transaction digests and transaction checks, written from the ZIP
+text rather than ported from librustzcash, zcash_script or the Python test-vector generators. It covers v5, v6 and
+v7 (NU8) transaction IDs, authorizing digests and signature digests, with every intermediate node of the digest tree
+recorded, so that when two implementations disagree the first differing node is visible; the v7 consensus rules; and
+the signatures of every pool: legacy transparent scripts, Sapling, Orchard, Ironwood, and ZIP 273 post-quantum
+spends with Bonsai (ZIP 274).
 
-Status (16 Dec 2026), 438 tests, strict type-check clean:
+It exists to be the second implementation in a differential check. Zebra takes its digests from librustzcash and
+runs scripts through zcash_script, and the official vectors come from one Python generator. The Zebra 8.0.0-rc.0
+Testnet split came from an authorizing-digest disagreement, the kind of fault that tests sharing one implementation
+cannot see.
+
+Run: `npm install`, then `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly).
+Read-only: it holds no keys, signs nothing (tools/bonsai-signer.ts is a test-only signer) and sends nothing.
+
+## Status
+
+As of 16 Dec 2026: 438 tests, strict type-check clean.
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
