@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (16 Dec 2026), 411 tests, strict type-check clean:
+Status (16 Dec 2026), 435 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -25,7 +25,7 @@ Status (16 Dec 2026), 411 tests, strict type-check clean:
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
   All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
   bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
-  Not checked: proofs, PQ signatures, coin existence and kinds, lock time, block-level
+  Not checked: proofs, coin existence and kinds, lock time, block-level
   fee totals and coinbase position.
 - Transparent signatures (src/transparent.ts): P2PKH inputs are run the way the script interpreter would (HASH160
   check, BIP 66 strict DER, ECDSA over secp256k1, high S allowed), with the ZIP 248 rule that every v7 hash_type is
@@ -70,6 +70,33 @@ Status (16 Dec 2026), 411 tests, strict type-check clean:
   and OP_CHECKSIG matches ecdsa_verify on all 160 signature cases. Used by the interpreter and both fast paths.
   12 deliberate bugs: 11 fail a test; the 12th (letting other 65-byte prefixes through) changes nothing, because
   noble's point decoder rejects those prefixes itself. Not yet tested on a real Mainnet hybrid-key spend.
+- Bonsai signatures (src/bonsai.ts, ZIP 274): verification written from spec/zip-0274.md (FORS k = 18, a = 10; a
+  hypertree of heights 8, 8, 16 with WOTS+C one-time keys, 53 three-bit digits summing to 232; BLAKE2s/BLAKE2b
+  truncated to 20 bytes). All 36 known-answer cases of Bonsai 0.4.0 (valargroup/bonsai tag zpq-blake2-160-v0.4.0,
+  the version Zakura 1.10.x uses; vectors/bonsai_kat.json, unchanged) give the expected verdict, both key modes, and
+  every valid case reproduces the recorded FORS leaves, position, FORS public key and layer roots; flipping any one
+  byte of a valid signature, key or message fails it. ZIP 274 on main matches 0.4.0, not the 0.4.0-rc.1 commit it
+  cites. tools/bonsai-signer.ts is a test-only regular-mode signer with its own copies of the hash primitives; it
+  reproduces every regular-mode known-answer signature and public key byte for byte.
+- PQ spends (src/pq.ts, ZIP 273, as zcash_script 0.7.0 src/pq.rs runs them): the input script is push-only with
+  minimal pushes (1 to 1,000, at most 174,080 bytes, arguments at most 7,812 bytes); the body (last push, at most
+  10,000 bytes) must hash to the coin's commitment (BLAKE2b-256, "ZcashIP273Script"); format 0 scheme 1 only. The
+  body runs in the interpreter's PQ mode (src/script.ts): OP_CHECKPQSIG/VERIFY/ADD (0xba-0xbc) with Bonsai over the
+  input's ZIP 248 digest and the context "ZcashT"; legacy signature checks, RIPEMD160/SHA1/HASH160 and the copy
+  opcodes other than DUP/IFDUP invalid anywhere; MINIMALDATA for executed pushes and every number; IF/NOTIF take only
+  empty or 0x01; DUP/IFDUP/SHA256/HASH256/VERIFY/EQUAL(VERIFY)/SWAP/ROT/2SWAP/2ROT/ROLL refuse items over 520 bytes;
+  check budget min(floor(L / 7,812), 20), charged before the sizes are read, an empty signature free but its key must
+  be 40 bytes, a failing non-empty signature invalidates the spend; exactly one true item at the end. Checked: the
+  ZIP 273 worked example (body, commitment 17dd8d3d..., 7,858-byte input, 2-of-3 at 15,761 bytes); a v7 transaction
+  with a PQ input signed by the test signer verifies through the transaction checker and verdictV7, and fails for a
+  one-zatoshi coin change, another key or another committed body. Differential: tools/pq-diff.ts runs generated
+  spends (templates of single-key, k-of-n, hash-lock, CLTV, alternate-stack and reordering bodies, mutated at one
+  point, plus random ones) through ours and through zcash_script 0.7.0 itself (a cargo harness on the crate, with the
+  stand-in scheme of its own tests): 100,000 spends over five seeds (20,778 valid, 2,760 false, the rest every
+  PQ error kind it defines), zero disagreements. 30 deliberate bugs: 29 fail a test; the 30th (dropping the 1 MiB
+  stack-bytes limit) cannot be reached, since arguments total at most 174,080 bytes and every other item is at most
+  520 bytes in at most 1,000 items. Not checked: a PQ input's signature-operation count (block-level), and no real
+  Mainnet PQ spend exists before NU8.
 - Sapling signatures (src/sapling.ts): RedJubjub on noble's Jubjub, with our own value-commitment generators
   (FindGroupHash "Zcash_cv" v/r) and spend generator ("Zcash_G_"). Binding signature: bvk = sum cv(spends) -
   sum cv(outputs) - [balance] V; the v7 balance is the Sapling value pool delta. Spend authorization: by rk.
@@ -97,7 +124,8 @@ Status (16 Dec 2026), 411 tests, strict type-check clean:
   anchor in the effecting digests fails 24.
 - Not covered: the Zakura frozen vectors (built under an earlier draft without the PQ transparent lists; the current
   parser rejects them, which a test pins), v4 and older, consensus checks for v5/v6.
-- Next: run on real Mainnet v7 transactions after NU8 activates (17 Dec) and compare txids with Zebra.
+- Next: run on real Mainnet v7 transactions after NU8 activates (17 Dec), PQ spends included, and compare txids with
+  Zebra.
 
 Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; runtime dependencies
 @noble/hashes 1.8.0 for BLAKE2b and @noble/curves 1.9.7 for secp256k1, Jubjub and Pallas arithmetic; TypeScript only

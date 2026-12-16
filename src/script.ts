@@ -45,13 +45,42 @@ export type ScriptVerdict = { status: 'valid' } | { status: 'invalid'; error: st
 
 const MAX_SCRIPT = 10_000, MAX_ELEMENT = 520, MAX_OPS = 201, MAX_STACK = 1000, MAX_KEYS = 20;
 const LOCKTIME_THRESHOLD = 500_000_000n;
+
+/**
+ * The ZIP 273 rules a PQ body runs under (zcash_script 0.7.0 src/pq.rs), on top of this interpreter. The caller has
+ * already checked the input script and the commitment; this covers execution. `verify` does the scheme's cryptography.
+ */
+export interface PqMode {
+  verify: (sig: Uint8Array, pk: Uint8Array) => boolean;
+  publicKeyBytes: number;
+  signatureBytes: number;
+  /** The check budget: how many checks with a non-empty signature may still run. */
+  checksLeft: number;
+}
+export const PQ_MAX_STACK_BYTES = 1024 * 1024;
+// Invalid anywhere in a PQ body, executed or not: legacy signature checks, 160-bit hashes, copy opcodes but DUP/IFDUP.
+const PQ_REFUSED = new Set([0xac, 0xad, 0xae, 0xaf, 0xa6, 0xa7, 0xa9, 0x6e, 0x6f, 0x70, 0x78, 0x79, 0x7d]);
+// Executed opcodes whose top items may not exceed 520 bytes ("Legacy item size"); DUP, IFDUP and ROLL are handled apart.
+const PQ_BOUNDED: Record<number, number> = { 0xa8: 1, 0xaa: 1, 0x69: 1, 0x87: 2, 0x88: 2, 0x7c: 2, 0x7b: 3, 0x72: 4, 0x71: 6 };
+
+/** MINIMALDATA's push rule: no wider length prefix than needed, and no direct push of what OP_1NEGATE/OP_1..16 push. */
+export function isMinimalPush(op: number, data: Uint8Array): boolean {
+  if (op === 0x4c) return data.length >= 0x4c;
+  if (op === 0x4d) return data.length >= 0x100;
+  if (op === 0x4e) return data.length >= 0x10000;
+  if (data.length === 1) return data[0] !== 0x81 && (data[0] < 1 || data[0] > 16);
+  return true;
+}
 const DISABLED = new Set([0x7e, 0x7f, 0x80, 0x81, 0x83, 0x84, 0x85, 0x86, 0x8d, 0x8e, 0x95, 0x96, 0x97, 0x98, 0x99, 0xab]);
 const isBad = (op: number) => op === 0x62 || op === 0x65 || op === 0x66 || op === 0x89 || op === 0x8a || op >= 0xba;
 
-/** CScriptNum decoding: at most `maxSize` bytes. */
-export function scriptNum(v: Uint8Array, maxSize = 4): bigint {
+/** CScriptNum decoding: at most `maxSize` bytes; with `minimal`, BIP 62 rule 4 (no shorter encoding, no negative zero). */
+export function scriptNum(v: Uint8Array, maxSize = 4, minimal = false): bigint {
   if (v.length === 0) return 0n;
   if (v.length > maxSize) throw new ScriptError('num', `script number of ${v.length} bytes (max ${maxSize})`);
+  if (minimal && (v[v.length - 1] & 0x7f) === 0 && (v.length <= 1 || (v[v.length - 2] & 0x80) === 0)) {
+    throw new ScriptError('num', 'script number is not minimally encoded');
+  }
   let r = 0n;
   for (let i = 0; i < v.length; i++) r |= BigInt(v[i]) << BigInt(8 * i);
   const top = 0x80n << BigInt(8 * (v.length - 1));
@@ -171,8 +200,12 @@ const checkAllOnly = (sig: Uint8Array, env: ScriptEnv) => {
   }
 };
 
-/** Run one script on `stack` (bottom first) and return the resulting stack. Throws ScriptError on failure. */
-export function evalScript(script: Uint8Array, stack: Uint8Array[], env: ScriptEnv): Uint8Array[] {
+/**
+ * Run one script on `stack` (bottom first) and return the resulting stack. Throws ScriptError on failure. With `pq`, runs
+ * it as a ZIP 273 body: PQ checking opcodes defined, refused opcodes, MINIMALDATA, MINIMALIF, 520-byte operands, the
+ * check budget and the 1 MiB stack-bytes limit.
+ */
+export function evalScript(script: Uint8Array, stack: Uint8Array[], env: ScriptEnv, pq?: PqMode): Uint8Array[] {
   if (script.length > MAX_SCRIPT) throw new ScriptError('script-size', `script of ${script.length} bytes`);
   const st = stack.slice();
   const alt: Uint8Array[] = [];
@@ -188,23 +221,56 @@ export function evalScript(script: Uint8Array, stack: Uint8Array[], env: ScriptE
   const moveToTop = (i: number) => st.push(rremove(i));
   const repush = (i: number) => st.push(rget(i));
   const checkLen = (k: number) => { if (st.length < k) fail('invalid-stack-operation'); };
-  const num = (v: Uint8Array, max = 4) => scriptNum(v, max);
+  const num = (v: Uint8Array, max = 4) => scriptNum(v, max, pq !== undefined);
+  const checkStackBytes = () => {
+    if (!pq) return;
+    let total = 0;
+    for (const x of st) total += x.length;
+    for (const x of alt) total += x.length;
+    if (total > PQ_MAX_STACK_BYTES) fail('pq-stack-bytes');
+  };
+  const bounded = (k: number) => {
+    for (let i = 0; i < k && i < st.length; i++) if (st[st.length - 1 - i].length > MAX_ELEMENT) fail('pq-operand-size');
+  };
+  // ZIP 273 "Signature checks": an empty signature is false (the key must still be the scheme's size); a non-empty one is
+  // charged to the budget first, must have the scheme's sizes, and aborts the spend unless it verifies.
+  const pqCheck = (sig: Uint8Array, pk: Uint8Array): boolean => {
+    const m = pq!;
+    if (sig.length === 0) {
+      if (pk.length !== m.publicKeyBytes) fail('pq-pubkey-size');
+      return false;
+    }
+    if (m.checksLeft <= 0) fail('pq-check-budget');
+    m.checksLeft--;
+    if (pk.length !== m.publicKeyBytes) fail('pq-pubkey-size');
+    if (sig.length !== m.signatureBytes) fail('pq-signature-size');
+    if (!m.verify(sig, pk)) fail('pq-null-fail');
+    return true;
+  };
   const popNum = () => num(pop());
   const binNum = (f: (a: bigint, b: bigint) => Uint8Array) => { const x2 = pop(); const x1 = pop(); const b2 = num(x2); const b1 = num(x1); st.push(f(b1, b2)); };
   const unNum = (f: (a: bigint) => Uint8Array) => { st.push(f(num(pop()))); };
 
+  checkStackBytes();
   for (const it of parse(script)) {
     if (it.error) fail(it.error);
     const op = it.op;
+    if (pq && PQ_REFUSED.has(op)) fail('pq-refused-opcode', `opcode 0x${op.toString(16)} is invalid in a PQ body`);
     if (it.data || isSmallValue(op)) {
-      if (exec()) st.push(it.data ?? smallValue(op));
+      if (exec()) {
+        if (pq && it.data && !isMinimalPush(op, it.data)) fail('minimal-data');
+        st.push(it.data ?? smallValue(op));
+      }
     } else if (op === 0x50) {
       if (exec()) fail('bad-opcode', 'OP_RESERVED');
     } else {
       count(1);
       if (op === 0x63 || op === 0x64) {
         let v = false;
-        if (exec()) { v = castToBool(pop()); if (op === 0x64) v = !v; }
+        if (exec()) {
+          if (pq && st.length > 0) { const top = st[st.length - 1]; if (!(top.length === 0 || (top.length === 1 && top[0] === 1))) fail('pq-minimal-if'); }
+          v = castToBool(pop()); if (op === 0x64) v = !v;
+        }
         vexec.push(v);
       } else if (op === 0x67) {
         if (vexec.length === 0) fail('unbalanced-conditional');
@@ -212,16 +278,48 @@ export function evalScript(script: Uint8Array, stack: Uint8Array[], env: ScriptE
       } else if (op === 0x68) {
         if (vexec.length === 0) fail('unbalanced-conditional');
         vexec.pop();
+      } else if (pq && op >= 0xba && op <= 0xbc) {
+        if (exec()) {
+          if (op === 0xbc) {
+            checkLen(3);
+            const pk = pop();
+            const n = num(pop());
+            const sig = pop();
+            st.push(serializeNum(n + (pqCheck(sig, pk) ? 1n : 0n)));
+          } else {
+            const pk = pop();
+            const sig = pop();
+            const ok = pqCheck(sig, pk);
+            if (op === 0xbb) { if (!ok) fail('verify'); } else st.push(fromBool(ok));
+          }
+        }
       } else if (isBad(op)) {
         if (op === 0x65 || op === 0x66 || exec()) fail('bad-opcode', `opcode 0x${op.toString(16)}`);
       } else if (exec()) {
+        if (pq) pqOperandRules(op);
         evalOp(op);
       }
     }
     if (st.length + alt.length > MAX_STACK) fail('stack-size');
+    checkStackBytes();
   }
   if (vexec.length > 0) fail('unbalanced-conditional');
   return st;
+
+  // ZIP 273 "Legacy item size", for an executed opcode, before it runs.
+  function pqOperandRules(op: number): void {
+    if (op === 0x76 || op === 0x73) { if (st.length > 0 && st[st.length - 1].length > MAX_ELEMENT) fail('pq-dup-size'); return; }
+    if (op === 0x7a) {
+      if (st.length === 0) return;
+      let depth: bigint;
+      try { depth = scriptNum(st[st.length - 1], 4, true); } catch { return; }
+      if (depth <= 0n || depth + 2n > BigInt(st.length)) return;
+      for (let i = 1; i <= Number(depth) + 1; i++) if (st[st.length - 1 - i].length > MAX_ELEMENT) fail('pq-operand-size');
+      return;
+    }
+    const k = PQ_BOUNDED[op];
+    if (k) bounded(k);
+  }
 
   function evalOp(op: number): void {
     switch (op) {

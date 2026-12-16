@@ -2,8 +2,9 @@
 // Stateless rules need only the transaction. Chain-context rules run only for the values the caller supplies.
 // Signatures are checked when the spent coins are supplied (empty lists for a transaction without transparent inputs):
 // every legacy transparent input through the script interpreter (P2PKH, multisig, P2SH, HTLC/CLTV and any other
-// script; with the SIGHASH_ALL hash_type rule), and the binding and spend authorization signatures of the Sapling,
-// Orchard and Ironwood bundles. Not checked here: proofs, PQ signatures, hybrid public keys, coin existence and coin kinds, lock time, and block-level rules (fee totals across a
+// script; with the SIGHASH_ALL hash_type rule), every PQ input (ZIP 273 body and Bonsai signatures, src/pq.ts), and the
+// binding and spend authorization signatures of the Sapling,
+// Orchard and Ironwood bundles. Not checked here: proofs, coin existence and coin kinds, lock time, and block-level rules (fee totals across a
 // block, coinbase position). verdictV7 lists what it skipped.
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';

@@ -20,6 +20,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { Reader } from './bytes.ts';
 import { isStrictDer, parsePubKey, verifyScript } from './script.ts';
+import { verifyPqSpend } from './pq.ts';
 
 export { isStrictDer };
 import type { SpentCoins, TxV7 } from './v7.ts';
@@ -230,7 +231,10 @@ export function checkP2PKH(
 
 export interface TransparentSigReport { violations: Array<{ rule: string; detail: string }>; verified: number; unchecked: string[] }
 
-/** Check every legacy transparent input of a v7 transaction against its spent coin. PQ inputs are not checked here. */
+/**
+ * Check every transparent input of a v7 transaction against its spent coin: legacy inputs through the script interpreter,
+ * PQ inputs (ZIP 273) through src/pq.ts with Bonsai over each input's variant 0 digest.
+ */
 export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): TransparentSigReport {
   const out: TransparentSigReport = { violations: [], verified: 0, unchecked: [] };
   const t = tx.transparent;
@@ -256,7 +260,28 @@ export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): Trans
     else if (res.status === 'invalid') out.violations.push({ rule: res.rule, detail: `transparent input ${i}: ${res.detail}` });
     else out.unchecked.push(`transparent input ${i}: ${res.detail}`);
   });
-  if (t.pqInputs.length > 0) out.unchecked.push(`PQ input signatures (${t.pqInputs.length})`);
+  if (t.pqInputs.length === 0) return out;
+  if (spent.pq.length !== t.pqInputs.length) {
+    out.unchecked.push(`PQ input signatures: ${spent.pq.length} spent PQ coins supplied for ${t.pqInputs.length} PQ inputs`);
+    return out;
+  }
+  const lockTime = t.lockTime ? new DataView(t.lockTime.buffer, t.lockTime.byteOffset, 4).getUint32(0, true) : 0;
+  t.auth.pqInputs.forEach((a, i) => {
+    const r = new Reader(a.scriptSig);
+    const inputScript = r.bytes(r.compactSize());
+    let digest: Uint8Array;
+    try {
+      digest = sighashV7(tx, spent, { kind: 'pq', index: i }).digest;
+    } catch (e) {
+      out.unchecked.push(`PQ input ${i}: ${(e as Error).message}`);
+      return;
+    }
+    const isFinal = t.pqInputs[i].sequence.every((b) => b === 0xff);
+    const v = verifyPqSpend(inputScript, spent.pq[i], { message: digest, lockTime, isFinal });
+    if (v.status === 'valid') out.verified++;
+    else if (v.status === 'invalid') out.violations.push({ rule: 'pq-spend-failed', detail: `PQ input ${i}: ${v.error}` });
+    else out.unchecked.push(`PQ input ${i}: ${v.detail}`);
+  });
   return out;
 }
 
