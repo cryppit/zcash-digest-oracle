@@ -102,7 +102,8 @@ test('transparent delta = spent inputs - outputs, when the spent coins are suppl
   const delta = tx.valuePoolDeltas.find((d) => d.bundleType === 0)?.value ?? 0n;
   const inputsTotal = delta + outs;
   const spent = { legacy: [{ value: inputsTotal - 1n, scriptPubKey: new Uint8Array() }, { value: 1n, scriptPubKey: new Uint8Array() }], pq: [] };
-  assert.deepEqual(checkConsensusV7(tx, { spent }).map((x) => x.rule), []);
+  // The vector's scriptSigs are random bytes and these coins have empty scripts, so only the delta rule is in scope.
+  assert.ok(!checkConsensusV7(tx, { spent }).some((x) => x.rule === 'transparent-delta'));
   spent.legacy[1].value = 2n;
   assert.ok(checkConsensusV7(tx, { spent }).some((x) => x.rule === 'transparent-delta'));
 });

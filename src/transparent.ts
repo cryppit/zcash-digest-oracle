@@ -11,12 +11,16 @@
 // - OP_CHECKMULTISIG: signatures must be in key order (checked from the last key and signature backwards), the loop
 //   stops once more signatures remain than keys, and it pops one extra element that is not checked (NULLDUMMY is
 //   policy); a signature with no digest for its hash_type, or an invalid key, just fails to match.
-// Scripts we do not interpret (other redeem scripts, bare scripts, non-push scriptSigs outside P2SH, hybrid keys) are
-// reported as unsupported, never as valid or invalid.
+// Every other script (other redeem scripts and bare scripts such as HTLCs, CLTV locks and inscription envelopes, and
+// non-push scriptSigs) runs through the general interpreter in src/script.ts, written from the same source. Hybrid
+// keys, and CLTV without the transaction lock time, are reported as unsupported, never as valid or invalid.
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { Reader } from './bytes.ts';
+import { isStrictDer, verifyScript } from './script.ts';
+
+export { isStrictDer };
 import type { SpentCoins, TxV7 } from './v7.ts';
 import { sighashV7 } from './v7.ts';
 import type { TxV5 } from './tx.ts';
@@ -61,22 +65,6 @@ function pushes(script: Uint8Array): Uint8Array[] | 'non-push' | 'too-large' {
     return 'non-push';
   }
   return out;
-}
-
-/** BIP 66 IsValidSignatureEncoding, on the DER signature followed by its hash_type byte. */
-export function isStrictDer(sig: Uint8Array): boolean {
-  const n = sig.length;
-  if (n < 9 || n > 73) return false;
-  if (sig[0] !== 0x30 || sig[1] !== n - 3) return false;
-  const lenR = sig[3];
-  if (5 + lenR >= n) return false;
-  const lenS = sig[5 + lenR];
-  if (lenR + lenS + 7 !== n) return false;
-  if (sig[2] !== 0x02 || lenR === 0 || (sig[4] & 0x80) !== 0) return false;
-  if (lenR > 1 && sig[4] === 0x00 && (sig[5] & 0x80) === 0) return false;
-  if (sig[lenR + 4] !== 0x02 || lenS === 0 || (sig[lenR + 6] & 0x80) !== 0) return false;
-  if (lenS > 1 && sig[lenR + 6] === 0x00 && (sig[lenR + 7] & 0x80) === 0) return false;
-  return true;
 }
 
 const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -155,11 +143,25 @@ function runMultisig(stack: Uint8Array[], ms: { m: number; keys: Uint8Array[] },
 }
 
 /**
- * Check one transparent input against the script it spends: P2PKH, P2SH m-of-n multisig, or bare m-of-n multisig.
- * `sighash` is the digest, or (for v5) a function of the signature's hash_type that returns it (and throws when there
- * is none). `requireSighashAll` is the ZIP 248 v7 rule.
+ * Check one transparent input against the script it spends. P2PKH and m-of-n multisig (P2SH or bare) take the pattern
+ * paths, which give specific reasons; every other script runs through the general interpreter. `sighash` is the
+ * digest, or (for v5) a function of the signature's hash_type that returns it (and throws when there is none).
+ * `requireSighashAll` is the ZIP 248 v7 rule. `lock` (transaction lock time, input finality) is needed for CLTV.
  */
-export function checkTransparentInput(scriptSig: Uint8Array, scriptPubKey: Uint8Array, sighash: Sighash, requireSighashAll = true): InputResult {
+export function checkTransparentInput(
+  scriptSig: Uint8Array, scriptPubKey: Uint8Array, sighash: Sighash, requireSighashAll = true, lock?: { lockTime: number; isFinal: boolean },
+): InputResult {
+  const fast = patternCheck(scriptSig, scriptPubKey, sighash, requireSighashAll);
+  if (fast.status !== 'unsupported') return fast;
+  const v = verifyScript(scriptSig, scriptPubKey, { sighash, sigHashAllOnly: requireSighashAll, ...lock });
+  if (v.status === 'valid') return { status: 'verified' };
+  if (v.status === 'unsupported') return { status: 'unsupported', detail: v.detail };
+  const rule = v.error === 'signature-encoding' || v.error === 'hash-type-not-all' ? v.error : 'script-failed';
+  return { status: 'invalid', rule, detail: `script interpreter: ${v.error}` };
+}
+
+/** The P2PKH and m-of-n multisig paths, with their specific reasons; 'unsupported' for anything else. */
+function patternCheck(scriptSig: Uint8Array, scriptPubKey: Uint8Array, sighash: Sighash, requireSighashAll: boolean): InputResult {
   if (isP2PKH(scriptPubKey)) return checkP2PKH(scriptSig, scriptPubKey, sighash, requireSighashAll);
   if (isP2SH(scriptPubKey)) {
     const stack = pushes(scriptSig);
@@ -247,7 +249,9 @@ export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): Trans
       out.unchecked.push(`transparent input ${i}: ${(e as Error).message}`);
       return;
     }
-    const res = checkTransparentInput(scriptSig, spent.legacy[i].scriptPubKey, digest);
+    const lockTime = t.lockTime ? new DataView(t.lockTime.buffer, t.lockTime.byteOffset, 4).getUint32(0, true) : 0;
+    const isFinal = t.inputs[i].sequence.every((b) => b === 0xff);
+    const res = checkTransparentInput(scriptSig, spent.legacy[i].scriptPubKey, digest, true, { lockTime, isFinal });
     if (res.status === 'verified') out.verified++;
     else if (res.status === 'invalid') out.violations.push({ rule: res.rule, detail: `transparent input ${i}: ${res.detail}` });
     else out.unchecked.push(`transparent input ${i}: ${res.detail}`);
@@ -269,7 +273,8 @@ export function checkTransparentSignaturesV5(tx: TxV5, spent: SpentOutput[]): Tr
   tx.vin.forEach((vin, i) => {
     const r = new Reader(vin.scriptSig);
     const scriptSig = r.bytes(r.compactSize());
-    const res = checkTransparentInput(scriptSig, spent[i].scriptPubKey, (hashType) => signatureDigest(tx, spent, { index: i, hashType }).digest, false);
+    const lock = { lockTime: new DataView(tx.lockTime.buffer, tx.lockTime.byteOffset, 4).getUint32(0, true), isFinal: vin.sequence.every((b) => b === 0xff) };
+    const res = checkTransparentInput(scriptSig, spent[i].scriptPubKey, (hashType) => signatureDigest(tx, spent, { index: i, hashType }).digest, false, lock);
     if (res.status === 'verified') out.verified++;
     else if (res.status === 'invalid') out.violations.push({ rule: res.rule, detail: `transparent input ${i}: ${res.detail}` });
     else out.unchecked.push(`transparent input ${i}: ${res.detail}`);

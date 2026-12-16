@@ -119,8 +119,13 @@ test('v7: verdict lists what it could not check', () => {
   assert.ok(!withCoins.unchecked.some((u) => u.includes('transparent signatures')));
   // A script kind we do not interpret is listed as unchecked; a P2SH coin is now interpreted, and this scriptSig's
   // last push does not hash to its script hash, so the spend is invalid.
-  const bare = { legacy: [{ value: 1000n, scriptPubKey: fromHex('51') }], pq: [] };
+  // A script with a hybrid key is listed as unchecked (OP_DROP <hybrid key> OP_CHECKSIG).
+  const hybrid = secp256k1.getPublicKey(PRIV, false).slice(); hybrid[0] = 0x06 | (hybrid[64] & 1);
+  const bare = { legacy: [{ value: 1000n, scriptPubKey: concat(Uint8Array.of(0x75, 65), hybrid, Uint8Array.of(0xac)) }], pq: [] };
   assert.ok(verdictV7(fromHex(signedV7()), { spent: bare }).unchecked.some((u) => u.includes('input 0')));
+  // Any other script now runs through the interpreter: OP_1 leaves true, so the input is accepted.
+  const one = { legacy: [{ value: 1000n, scriptPubKey: fromHex('51') }], pq: [] };
+  assert.ok(!verdictV7(fromHex(signedV7()), { spent: one }).unchecked.some((u) => u.includes('input 0')));
   const p2sh = { legacy: [{ value: 1000n, scriptPubKey: concat(fromHex('a914'), new Uint8Array(20), fromHex('87')) }], pq: [] };
   assert.ok(verdictV7(fromHex(signedV7()), { spent: p2sh }).violations.some((v) => v.rule === 'script-hash-mismatch'));
 });
@@ -128,3 +133,11 @@ test('v7: verdict lists what it could not check', () => {
 function rule(r: ReturnType<typeof checkP2PKH>): string {
   return r.status === 'invalid' ? r.rule : r.status;
 }
+
+test('v7: the transparent bundle lock_time and input finality reach CHECKLOCKTIMEVERIFY', () => {
+  // The test transaction's only input has nSequence 0xffffffff (final), so any CLTV that runs is unsatisfied.
+  const cltv = { legacy: [{ value: 1000n, scriptPubKey: fromHex('00b17551') }], pq: [] };
+  const r = checkTransparentSignaturesV7(parseV7(fromHex(signedV7())), cltv);
+  assert.equal(r.violations.length, 1);
+  assert.match(r.violations[0].detail, /unsatisfied-locktime/);
+});

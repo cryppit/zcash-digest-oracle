@@ -64,9 +64,12 @@ test('P2SH: a push over 520 bytes fails the script', () => {
   assert.equal(rule(checkTransparentInput(concat(push(new Uint8Array(521)), scriptSig(EMPTY, sig(KEYS[0]), sig(KEYS[1]), R23)), p2sh(R23), MSG)), 'script-failed');
 });
 
-test('P2SH: redeem scripts other than m-of-n multisig are unsupported, never valid or invalid', () => {
-  const inscription = fromHex('21025ec3a865276375e04a3985a8ff66fa51e5ad60c4fc40e6554797d46352a151c5ad757575757551');
-  assert.equal(checkTransparentInput(scriptSig(sig(KEYS[0]), inscription), p2sh(inscription), MSG).status, 'unsupported');
+test('P2SH: other redeem scripts run through the general interpreter (inscription envelope: <key> CHECKSIGVERIFY DROP x5 OP_1)', () => {
+  const inscription = concat(push(PUBS[0]), fromHex('ad757575757551'));
+  const env = [fromHex('6f7264'), Uint8Array.of(1), new TextEncoder().encode('text/plain'), EMPTY, new TextEncoder().encode('hi')];
+  assert.deepEqual(checkTransparentInput(scriptSig(...env, sig(KEYS[0]), inscription), p2sh(inscription), MSG), { status: 'verified' });
+  assert.equal(rule(checkTransparentInput(scriptSig(...env, sig(KEYS[1]), inscription), p2sh(inscription), MSG)), 'script-failed');
+  assert.equal(rule(checkTransparentInput(scriptSig(...env.slice(1), sig(KEYS[0]), inscription), p2sh(inscription), MSG)), 'script-failed');
 });
 
 test('a non-strict DER signature fails the script only when the loop reaches it', () => {
@@ -112,11 +115,13 @@ test('0-of-n multisig needs only the extra element', () => {
   assert.deepEqual(checkTransparentInput(scriptSig(EMPTY, r), p2sh(r), MSG), { status: 'verified' });
 });
 
-test('bare multisig scriptPubKey: 1-of-2 verifies; a non-push scriptSig is unsupported', () => {
+test('bare multisig scriptPubKey: 1-of-2 verifies; a non-push scriptSig is interpreted', () => {
   const spk = multisig(1, PUBS.slice(0, 2));
   assert.deepEqual(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[1])), spk, MSG), { status: 'verified' });
   assert.equal(rule(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[2])), spk, MSG)), 'signature-invalid');
-  assert.equal(checkTransparentInput(concat(scriptSig(EMPTY, sig(KEYS[1])), Uint8Array.of(0x75)), spk, MSG).status, 'unsupported');
+  // A non-push scriptSig runs through the interpreter: OP_DROP removes the signature, leaving too few items.
+  assert.equal(rule(checkTransparentInput(concat(scriptSig(EMPTY, sig(KEYS[1])), Uint8Array.of(0x75)), spk, MSG)), 'script-failed');
+  assert.deepEqual(checkTransparentInput(concat(scriptSig(EMPTY, sig(KEYS[1])), Uint8Array.of(0x61)), spk, MSG), { status: 'verified' });
 });
 
 test('P2PKH through checkTransparentInput; under v7 the SIGHASH_ALL check comes before the DER check (as in zcash_script)', () => {
@@ -129,7 +134,8 @@ test('P2PKH through checkTransparentInput; under v7 the SIGHASH_ALL check comes 
 });
 
 test('a script whose key count does not match its pushed keys is not treated as multisig', () => {
-  // OP_1 <k1> <k2> OP_1 OP_CHECKMULTISIG: the interpreter would take only k2 as a key and read k1 as the signature count.
+  // OP_1 <k1> <k2> OP_1 OP_CHECKMULTISIG: the interpreter takes only k2 as a key and reads k1 as the signature count,
+  // a 33-byte number, so the script fails (a multisig parse would have wrongly verified it).
   const odd = concat(OP(1), push(PUBS[0]), push(PUBS[1]), OP(1), Uint8Array.of(0xae));
-  assert.equal(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[1]), odd), p2sh(odd), MSG).status, 'unsupported');
+  assert.equal(rule(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[1]), odd), p2sh(odd), MSG)), 'script-failed');
 });
