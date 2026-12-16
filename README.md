@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (16 Dec 2026), 435 tests, strict type-check clean:
+Status (16 Dec 2026), 438 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -95,8 +95,13 @@ Status (16 Dec 2026), 435 tests, strict type-check clean:
   stand-in scheme of its own tests): 100,000 spends over five seeds (20,778 valid, 2,760 false, the rest every
   PQ error kind it defines), zero disagreements. 30 deliberate bugs: 29 fail a test; the 30th (dropping the 1 MiB
   stack-bytes limit) cannot be reached, since arguments total at most 174,080 bytes and every other item is at most
-  520 bytes in at most 1,000 items. Not checked: a PQ input's signature-operation count (block-level), and no real
-  Mainnet PQ spend exists before NU8.
+  520 bytes in at most 1,000 items. Checked on real public Testnet (vectors/testnet_pq.json: 8 transactions from
+  blocks 4,749,879-4,750,462 that spend Bonsai coins, made by wallets we do not control, with the 6 earlier
+  transactions whose outputs they spend, fetched read-only from the Testnet explorer api.testnet.zecblock.com): all 28
+  PQ inputs verify (27 single-key spends and one 15,761-byte spend with two signatures, the ZIP's 2-of-3 size), with
+  their shielded signatures and no violations; every transaction hashes to its txid; a spent PQ coin one zatoshi
+  different fails all three inputs of its transaction, and a flipped signature byte fails that input. Not checked: a
+  PQ input's signature-operation count (block-level); no real Mainnet PQ spend exists before NU8.
 - Sapling signatures (src/sapling.ts): RedJubjub on noble's Jubjub, with our own value-commitment generators
   (FindGroupHash "Zcash_cv" v/r) and spend generator ("Zcash_G_"). Binding signature: bvk = sum cv(spends) -
   sum cv(outputs) - [balance] V; the v7 balance is the Sapling value pool delta. Spend authorization: by rk.
