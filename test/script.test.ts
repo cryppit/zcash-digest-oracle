@@ -250,9 +250,11 @@ test('verifyScript: scriptSig runs first (non-push allowed outside P2SH); the re
   assert.deepEqual(verifyScript(S(OP[0], S(OP[0])), concat(b(0xa9, 0x14), ripemd160(sha256(S(OP[0]))), b(0x87)), ENV), { status: 'invalid', error: 'eval-false' });
 });
 
-test('hybrid public keys are reported unsupported, not guessed', () => {
+test('hybrid public keys are read as libsecp256k1 reads them: matching parity verifies, the other prefix is false', () => {
   const hy = secp256k1.getPublicKey(K1, false).slice(); hy[0] = 0x06 | (hy[64] & 1);
-  assert.deepEqual(verifyScript(S(sig(K1)), S(hy, OP.CHECKSIG), ENV).status, 'unsupported');
+  assert.deepEqual(verifyScript(S(sig(K1)), S(hy, OP.CHECKSIG), ENV), { status: 'valid' });
+  const wrong = hy.slice(); wrong[0] ^= 1;
+  assert.deepEqual(verifyScript(S(sig(K1)), S(wrong, OP.CHECKSIG), ENV), { status: 'invalid', error: 'eval-false' });
 });
 
 test('CHECKMULTISIG in a general script: under SigHashAllOnly a signature the loop never reaches still fails the script', () => {

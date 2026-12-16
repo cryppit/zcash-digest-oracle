@@ -117,12 +117,19 @@ test('v7: verdict lists what it could not check', () => {
   assert.ok(noCoins.unchecked.some((u) => u.includes('transparent signatures')));
   const withCoins = verdictV7(fromHex(signedV7()), { spent });
   assert.ok(!withCoins.unchecked.some((u) => u.includes('transparent signatures')));
-  // A script kind we do not interpret is listed as unchecked; a P2SH coin is now interpreted, and this scriptSig's
-  // last push does not hash to its script hash, so the spend is invalid.
-  // A script with a hybrid key is listed as unchecked (OP_DROP <hybrid key> OP_CHECKSIG).
+  // A P2SH coin is interpreted, and this scriptSig's last push does not hash to its script hash, so the spend is invalid.
+  // A script with a hybrid key (OP_DROP <hybrid key> OP_CHECKSIG) is now checked: the signature is by the same key.
   const hybrid = secp256k1.getPublicKey(PRIV, false).slice(); hybrid[0] = 0x06 | (hybrid[64] & 1);
   const bare = { legacy: [{ value: 1000n, scriptPubKey: concat(Uint8Array.of(0x75, 65), hybrid, Uint8Array.of(0xac)) }], pq: [] };
-  assert.ok(verdictV7(fromHex(signedV7()), { spent: bare }).unchecked.some((u) => u.includes('input 0')));
+  // The v7 digest commits to the spent coin's script, so sign over this coin.
+  const d = sighashV7(parseV7(fromHex(v7(''))), bare, { kind: 'transparent', index: 0 }).digest;
+  const hv = verdictV7(fromHex(v7(toHex(scriptSig(der(PRIV, d), 0x01, pub(PRIV))))), { spent: bare });
+  assert.ok(!hv.unchecked.some((u) => u.includes('input 0')));
+  assert.deepEqual(hv.violations, []);
+  // Signed over the P2PKH coin instead, the same input is a real failure, not unchecked.
+  const wrong = verdictV7(fromHex(signedV7()), { spent: bare });
+  assert.ok(!wrong.unchecked.some((u) => u.includes('input 0')));
+  assert.deepEqual(wrong.violations.map((v) => v.rule), ['script-failed']);
   // Any other script now runs through the interpreter: OP_1 leaves true, so the input is accepted.
   const one = { legacy: [{ value: 1000n, scriptPubKey: fromHex('51') }], pq: [] };
   assert.ok(!verdictV7(fromHex(signedV7()), { spent: one }).unchecked.some((u) => u.includes('input 0')));

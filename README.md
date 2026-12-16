@@ -4,7 +4,7 @@ An independent TypeScript implementation of Zcash transaction digests, written f
 ported from librustzcash or the Python test-vector generators. Every intermediate node of the digest tree is
 recorded, so when two implementations disagree the first differing node is visible.
 
-Status (16 Dec 2026), 406 tests, strict type-check clean:
+Status (16 Dec 2026), 411 tests, strict type-check clean:
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -25,7 +25,7 @@ Status (16 Dec 2026), 406 tests, strict type-check clean:
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
   All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
   bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
-  Not checked: proofs, PQ signatures, hybrid public keys, coin existence and kinds, lock time, block-level
+  Not checked: proofs, PQ signatures, coin existence and kinds, lock time, block-level
   fee totals and coinbase position.
 - Transparent signatures (src/transparent.ts): P2PKH inputs are run the way the script interpreter would (HASH160
   check, BIP 66 strict DER, ECDSA over secp256k1, high S allowed), with the ZIP 248 rule that every v7 hash_type is
@@ -59,7 +59,17 @@ Status (16 Dec 2026), 406 tests, strict type-check clean:
   change fails them. CLTV is checked end to end on a real v5 transaction with a non-final input and in v7. 41
   deliberate bugs (number sign and size, CLTV kind/boundary/finality, limits, push size, disabled and bad opcodes,
   conditionals, stack ops, arithmetic, signature rules, P2SH flow, wiring) each fail a test.
-  Reported unchecked: hybrid public keys (0x06/0x07), and CLTV when no lock time is supplied.
+  Reported unchecked: CLTV when no lock time is supplied.
+- Public keys, hybrid ones included (src/script.ts parsePubKey): read as Zebra 8.0.0 reads them. zcash_script 0.7.0
+  passes any nonempty key to secp256k1 0.33.1 PublicKey::from_slice, which hands the bytes unchanged to
+  libsecp256k1's ec_pubkey_parse (secp256k1-sys 0.14.1, the versions in Zebra 8.0.0's Cargo.lock). That accepts
+  0x02/0x03 (33 bytes), 0x04 and hybrid 0x06/0x07 (65 bytes; 0x06 needs y even, 0x07 y odd), with x and y below p
+  and the point on the curve; any other key makes OP_CHECKSIG false without aborting. vectors/libsecp_pubkey_parse.json
+  holds that exact C library's answers (built from the vendored source with tools/libsecp-harness/parse.c, cases
+  from tools/libsecp-harness/cases.ts): parsePubKey matches all 717 parses (83 hybrid keys accepted, 250 rejected)
+  and OP_CHECKSIG matches ecdsa_verify on all 160 signature cases. Used by the interpreter and both fast paths.
+  12 deliberate bugs: 11 fail a test; the 12th (letting other 65-byte prefixes through) changes nothing, because
+  noble's point decoder rejects those prefixes itself. Not yet tested on a real Mainnet hybrid-key spend.
 - Sapling signatures (src/sapling.ts): RedJubjub on noble's Jubjub, with our own value-commitment generators
   (FindGroupHash "Zcash_cv" v/r) and spend generator ("Zcash_G_"). Binding signature: bvk = sum cv(spends) -
   sum cv(outputs) - [balance] V; the v7 balance is the Sapling value pool delta. Spend authorization: by rk.

@@ -12,13 +12,14 @@
 //   stops once more signatures remain than keys, and it pops one extra element that is not checked (NULLDUMMY is
 //   policy); a signature with no digest for its hash_type, or an invalid key, just fails to match.
 // Every other script (other redeem scripts and bare scripts such as HTLCs, CLTV locks and inscription envelopes, and
-// non-push scriptSigs) runs through the general interpreter in src/script.ts, written from the same source. Hybrid
-// keys, and CLTV without the transaction lock time, are reported as unsupported, never as valid or invalid.
+// non-push scriptSigs) runs through the general interpreter in src/script.ts, written from the same source. Public keys,
+// hybrid ones included, are read as libsecp256k1 reads them (parsePubKey). CLTV without the transaction lock time is
+// reported as unsupported, never as valid or invalid.
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { Reader } from './bytes.ts';
-import { isStrictDer, verifyScript } from './script.ts';
+import { isStrictDer, parsePubKey, verifyScript } from './script.ts';
 
 export { isStrictDer };
 import type { SpentCoins, TxV7 } from './v7.ts';
@@ -79,14 +80,13 @@ export function isP2SH(spk: Uint8Array): boolean {
 
 const hash160 = (b: Uint8Array) => ripemd160(sha256(b));
 type Sighash = Uint8Array | ((hashType: number) => Uint8Array);
-const isHybrid = (pk: Uint8Array) => pk.length === 65 && (pk[0] === 0x06 || pk[0] === 0x07);
-const isKey = (pk: Uint8Array) => (pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04);
 
 /** One OP_CHECKSIG-style check: 'abort' for a non-strict-DER signature, else whether it verifies. */
 function checkSig(sig: Uint8Array, pk: Uint8Array, sighash: Sighash): boolean | 'abort' {
   if (sig.length === 0) return false;
   if (!isStrictDer(sig)) return 'abort';
-  if (!isKey(pk)) return false;
+  const key = parsePubKey(pk);
+  if (!key) return false;
   let digest: Uint8Array;
   try {
     digest = typeof sighash === 'function' ? sighash(sig[sig.length - 1]) : sighash;
@@ -95,7 +95,7 @@ function checkSig(sig: Uint8Array, pk: Uint8Array, sighash: Sighash): boolean | 
   }
   try {
     const s = secp256k1.Signature.fromDER(sig.subarray(0, sig.length - 1));
-    return secp256k1.verify(s.toBytes('compact'), digest, pk, { lowS: false, prehash: false, format: 'compact' });
+    return secp256k1.verify(s.toBytes('compact'), digest, key, { lowS: false, prehash: false, format: 'compact' });
   } catch {
     return false;
   }
@@ -129,7 +129,6 @@ function runMultisig(stack: Uint8Array[], ms: { m: number; keys: Uint8Array[] },
     const i = sigs.findIndex((x) => x.length > 0 && x[x.length - 1] !== SIGHASH_ALL);
     if (i >= 0) return { status: 'invalid', rule: 'hash-type-not-all', detail: `multisig signature ${i}: hash_type 0x${sigs[i][sigs[i].length - 1].toString(16).padStart(2, '0')} is not SIGHASH_ALL` };
   }
-  if (keys.some(isHybrid)) return { status: 'unsupported', detail: 'multisig with a hybrid public key not interpreted' };
   let isig = m - 1, ikey = n - 1, sigsLeft = m, keysLeft = n, success = true;
   while (success && sigsLeft > 0) {
     const ok = checkSig(sigs[isig], keys[ikey], sighash);
@@ -209,8 +208,9 @@ export function checkP2PKH(
   }
   if (sig.length === 0) return { status: 'invalid', rule: 'signature-invalid', detail: 'empty signature' };
   if (!isStrictDer(sig)) return { status: 'invalid', rule: 'signature-encoding', detail: 'signature is not strict DER (BIP 66)' };
-  if (!((pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04))) {
-    return { status: 'unsupported', detail: `public key encoding (length ${pk.length}, prefix 0x${(pk[0] ?? 0).toString(16)}) not interpreted` };
+  const key = parsePubKey(pk);
+  if (!key) {
+    return { status: 'invalid', rule: 'signature-invalid', detail: `public key (length ${pk.length}, prefix 0x${(pk[0] ?? 0).toString(16)}) does not parse, so OP_CHECKSIG is false` };
   }
   let digest: Uint8Array;
   try {
@@ -221,7 +221,7 @@ export function checkP2PKH(
   let ok = false;
   try {
     const s = secp256k1.Signature.fromDER(sig.subarray(0, sig.length - 1));
-    ok = secp256k1.verify(s.toBytes('compact'), digest, pk, { lowS: false, prehash: false, format: 'compact' });
+    ok = secp256k1.verify(s.toBytes('compact'), digest, key, { lowS: false, prehash: false, format: 'compact' });
   } catch {
     ok = false;
   }

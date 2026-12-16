@@ -13,7 +13,9 @@
 // - Signatures: under SigHashAllOnly a nonempty signature whose last byte is not 0x01 fails the script (for
 //   CHECKMULTISIG, every signature supplied); an empty signature is false; a non-strict-DER signature (BIP 66) fails
 //   the script; an empty public key or one that does not parse is false; a hash_type with no digest is false.
-//   High S is allowed. Hybrid keys (0x06/0x07) are reported as unsupported rather than guessed.
+//   High S is allowed. Public keys are read as libsecp256k1's ec_pubkey_parse reads them (secp256k1 0.33.1
+//   PublicKey::from_slice passes the bytes through unchanged): compressed 0x02/0x03, uncompressed 0x04, and hybrid
+//   0x06/0x07 (y's parity must match the prefix); anything else, x or y >= p, or a point off the curve makes the check false.
 // - CHECKLOCKTIMEVERIFY: the argument (not popped) must be nonnegative, of the same kind as the transaction lock time
 //   (block height below 500000000, else time), not greater than it, and the input must not be final.
 // - verifyScript: run scriptSig, then scriptPubKey on a copy of the result; the top must be true. For P2SH
@@ -133,18 +135,34 @@ export function isP2SHScript(spk: Uint8Array): boolean {
   return spk.length === 23 && spk[0] === 0xa9 && spk[1] === 0x14 && spk[22] === 0x87;
 }
 
+/**
+ * A public key as libsecp256k1's ec_pubkey_parse reads it (vendored in secp256k1-sys 0.14.1, the version Zebra 8.0.0
+ * locks): 33 bytes with prefix 0x02/0x03, or 65 bytes with prefix 0x04, 0x06 (y even) or 0x07 (y odd); x and y below
+ * p and the point on the curve. Returns the 65-byte uncompressed encoding, or null if libsecp256k1 would reject it.
+ */
+export function parsePubKey(pk: Uint8Array): Uint8Array | null {
+  let bytes = pk;
+  if (pk.length === 65 && (pk[0] === 0x06 || pk[0] === 0x07)) {
+    if ((pk[64] & 1) !== (pk[0] & 1)) return null;
+    bytes = pk.slice();
+    bytes[0] = 0x04;
+  } else if (!((pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04))) {
+    return null;
+  }
+  try { return secp256k1.Point.fromBytes(bytes).toBytes(false); } catch { return null; }
+}
+
 /** One signature check as OP_CHECKSIG does it (after the SigHashAllOnly check). Throws to abort the script. */
 function sigValid(sig: Uint8Array, pk: Uint8Array, env: ScriptEnv): boolean {
   if (sig.length === 0) return false;
   if (!isStrictDer(sig)) throw new ScriptError('signature-encoding', 'signature is not strict DER (BIP 66)');
   let s;
   try { s = secp256k1.Signature.fromDER(sig.subarray(0, sig.length - 1)); } catch { return false; }
-  if (pk.length === 0) return false;
-  if (pk.length === 65 && (pk[0] === 0x06 || pk[0] === 0x07)) throw new ScriptError('unsupported', 'hybrid public key not interpreted');
-  if (!((pk.length === 33 && (pk[0] === 0x02 || pk[0] === 0x03)) || (pk.length === 65 && pk[0] === 0x04))) return false;
+  const key = parsePubKey(pk);
+  if (!key) return false;
   let digest: Uint8Array;
   try { digest = typeof env.sighash === 'function' ? env.sighash(sig[sig.length - 1]) : env.sighash; } catch { return false; }
-  try { return secp256k1.verify(s.toBytes('compact'), digest, pk, { lowS: false, prehash: false, format: 'compact' }); } catch { return false; }
+  try { return secp256k1.verify(s.toBytes('compact'), digest, key, { lowS: false, prehash: false, format: 'compact' }); } catch { return false; }
 }
 
 const checkAllOnly = (sig: Uint8Array, env: ScriptEnv) => {

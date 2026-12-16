@@ -107,7 +107,8 @@ test('m greater than n, and hybrid public keys, are handled', () => {
   assert.equal(rule(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[0]), sig(KEYS[1]), sig(KEYS[1]), bad), p2sh(bad), MSG)), 'script-failed');
   const hybrid = secp256k1.getPublicKey(KEYS[0], false).slice(); hybrid[0] = 0x06 | Number(hybrid[64] & 1);
   const rh = multisig(1, [hybrid]);
-  assert.equal(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[0]), rh), p2sh(rh), MSG).status, 'unsupported');
+  // A hybrid key parses (libsecp256k1 accepts 0x06/0x07 with matching y parity), so the 1-of-1 verifies.
+  assert.deepEqual(checkTransparentInput(scriptSig(EMPTY, sig(KEYS[0]), rh), p2sh(rh), MSG), { status: 'verified' });
 });
 
 test('0-of-n multisig needs only the extra element', () => {
