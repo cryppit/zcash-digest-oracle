@@ -11,6 +11,7 @@ import { authTree, txidTree } from './zip244.ts';
 import { authV7, parseV7Prefix, txidV7, type TxV7 } from './v7.ts';
 import { checkConsensusV7, type Violation } from './consensus.ts';
 import { equihashValid, powHashBelowTarget } from './equihash.ts';
+import { checkSaplingProofsV5, checkSaplingProofsV7 } from './groth16.ts';
 
 export const HEADER_BYTES = 1487; // 140 bytes of fields, then the 1344-byte Equihash solution with its 3-byte length
 export const MAX_BLOCK_BYTES = 2_000_000;
@@ -168,6 +169,8 @@ function coinbaseScriptHeight(scriptSigField: Uint8Array): number | null {
 export interface BlockContext {
   /** The block's height, from the caller; the coinbase must commit to it. */
   height?: number;
+  /** Verify the Sapling zk-SNARK proofs (default true; about 30 ms each). */
+  proofs?: boolean;
 }
 
 export interface BlockVerdict {
@@ -176,6 +179,8 @@ export interface BlockVerdict {
   txCount: number;
   versions: Record<string, number>;
   authDataRoot: string;
+  /** How many zk-SNARK proofs were verified, by pool. */
+  proofs: { sapling: number };
   violations: Violation[];
   unchecked: string[];
 }
@@ -259,22 +264,34 @@ export function checkBlock(bytes: Uint8Array, ctx: BlockContext = {}): BlockVerd
     for (const v of checkConsensusV7(t.tx, { height: h })) bad(v.rule, `transaction ${i}: ${v.detail}`);
   });
 
+  // Sapling zk-SNARK proofs (Groth16). Orchard and Ironwood proofs (Halo2) are not verified yet.
+  let sapling = 0;
+  if (ctx.proofs !== false) {
+    blk.txs.forEach((t, i) => {
+      const r = t.tx.version === 7 ? checkSaplingProofsV7(t.tx) : checkSaplingProofsV5(t.tx);
+      sapling += r.verified;
+      for (const v of r.violations) bad(v.rule, `transaction ${i}: ${v.detail}`);
+    });
+  }
+
   const versions: Record<string, number> = {};
   for (const t of blk.txs) versions[`v${t.version}`] = (versions[`v${t.version}`] ?? 0) + 1;
   const unchecked = [
     'hashBlockCommitments: needs the chain history root (ZIP 221), which the explorers do not publish; the auth data root is computed',
     'whether bits is the right difficulty for this height (needs the previous blocks)',
-    'zero-knowledge proofs',
+    'Orchard and Ironwood proofs (Halo2); Sapling proofs are verified',
     'signatures and fees (need the spent coins)',
     "the miner's reward, funding streams and lockbox deposits against the block subsidy",
     'the block signature-operation limit',
   ];
+  if (ctx.proofs === false) unchecked.push('Sapling proofs (turned off by the caller)');
   if (blk.txs.some((t) => t.version !== 7)) unchecked.push('the consensus rules of v5 and v6 transactions beyond parsing and the checks above');
   if (h === undefined) unchecked.push('the coinbase height and the branch ID (no block height supplied)');
   else if (!epoch) unchecked.push('the branch ID (this code knows the Mainnet epochs from NU6.3 on)');
   return {
     hash: blk.hash, height: h, txCount: blk.txs.length, versions,
     authDataRoot: display(authDataRoot(blk.txs.map((t) => t.authDigest))),
+    proofs: { sapling },
     violations: out, unchecked,
   };
 }

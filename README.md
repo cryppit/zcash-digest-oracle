@@ -10,6 +10,7 @@ Give it a raw transaction and it tells you:
 - for v7 (NU8), whether the transaction **follows the consensus rules**, and if not, which rule it breaks;
 - with the coins it spends, whether **every signature is valid**: legacy transparent scripts, Sapling, Orchard,
   Ironwood, and post-quantum (ZIP 273) spends signed with Bonsai (ZIP 274);
+- the **Sapling zero-knowledge proofs** (Groth16), spends and outputs;
 - for a whole block: the block hash, the Equihash proof of work and its target, the merkle root of the txids, the auth
   data root, the coinbase's place and height, the branch ID every transaction must carry at that height, and no
   outpoint or nullifier spent twice.
@@ -144,6 +145,7 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | `src/script.ts` | The transparent script interpreter, as zcash_script 0.7.0 runs it, with the post-quantum rules |
 | `src/transparent.ts` | Checks each transparent input against the coin it spends |
 | `src/pq.ts`, `src/bonsai.ts` | Post-quantum spends (ZIP 273) and Bonsai signature verification (ZIP 274) |
+| `src/groth16.ts` | Sapling zk-SNARK proofs: Groth16 over BLS12-381 with the Spend and Output public inputs |
 | `src/block.ts`, `src/equihash.ts` | Whole blocks: header, Equihash and target, merkle and auth data roots, coinbase, branch IDs, double spends |
 | `src/sapling.ts`, `src/orchard.ts` | Sapling, Orchard and Ironwood binding and spend authorization signatures |
 
@@ -157,12 +159,13 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions |
 | Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values |
 | Sapling, Orchard, Ironwood signatures | Real Mainnet transactions |
+| Sapling proofs | All 35 Sapling proofs (21 spends, 14 outputs) of 9 real Mainnet transactions, with the keys from the official parameter files; any other public input, a changed proof byte or a spend proof used as an output proof fails |
 | Whole blocks | Real Mainnet blocks: block hashes, merkle roots and every txid agree with a second explorer; Equihash and target valid; each rule broken on purpose is caught |
 
 Each area was also tested by deliberately breaking the code and confirming a test fails. Details, numbers and
 sources: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
-**Not checked:** zero-knowledge proofs; whether the spent coins exist and are unspent; rules that need earlier blocks
+**Not checked:** Orchard and Ironwood zero-knowledge proofs (Halo2); whether the spent coins exist and are unspent; rules that need earlier blocks
 (the difficulty adjustment, the chain history root inside `hashBlockCommitments`); fee totals and the miner's reward
 (they need the spent coins); the block's signature-operation count; a timelock script when no lock time is supplied.
 
@@ -184,7 +187,7 @@ spend count and a seed: the same seed gives the same spends.
 
 ```
 src/        the implementation
-test/       472 tests (npm test)
+test/       482 tests (npm test)
 tools/      describe.ts, check-block.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
 vectors/    official test vectors, real Mainnet and Testnet transactions, recorded library outputs
 examples/   the transaction and spent coins used above

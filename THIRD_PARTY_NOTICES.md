@@ -9,8 +9,12 @@ unchanged except where noted:
 | vectors/bonsai_kat.json | valargroup/bonsai, vectors/kat.json at tag zpq-blake2-160-v0.4.0 | Apache-2.0 |
 | spec/zip-0225.rst, zip-0229.md, zip-0230.rst, zip-0244.rst, zip-0248.rst, zip-0273.md, zip-0274.md | zcash/zips; authors and owners as named in each file's header | MIT (per each file's header) |
 
-Data we gathered, not copied from a project: vectors/mainnet_v5.json, mainnet_orchard.json and mainnet_p2sh.json
-(raw Mainnet transactions read from public block explorers), vectors/testnet_pq.json (raw Testnet transactions read
+vectors/sapling_vk.json holds the verifying keys of the Sapling Spend and Output circuits: the first 1,636 and 1,444
+bytes of the official parameter files sapling-spend.params and sapling-output.params published by the Zcash project at
+https://download.z.cash/downloads/ (outputs of the Sapling MPC ceremony; public parameters of the Zcash protocol).
+
+Data we gathered, not copied from a project: vectors/mainnet_v5.json, mainnet_orchard.json, mainnet_p2sh.json and mainnet_blocks.json
+(raw Mainnet transactions and blocks read from public block explorers), vectors/testnet_pq.json (raw Testnet transactions read
 from api.testnet.zecblock.com), and vectors/libsecp_pubkey_parse.json and orchard_generators.json (outputs we
 computed; the first from libsecp256k1 as vendored in secp256k1-sys 0.14.1, through tools/libsecp-harness).
 

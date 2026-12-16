@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fromHex } from '../src/bytes.ts';
 import { checkBlock, parseBlock, parseBlockTx, merkleRoot } from '../src/block.ts';
 import { verdictV7 } from '../src/consensus.ts';
+import { checkSaplingProofsV5, checkSaplingProofsV7 } from '../src/groth16.ts';
 
 export interface Summary { hash: string; merkleRoot: string; txids: string[] }
 export interface Source {
@@ -24,6 +25,8 @@ export interface Report {
   txCount: number;
   versions: Record<string, number>;
   authDataRoot: string;
+  /** zk-SNARK proofs verified, by pool (Sapling only; Orchard and Ironwood are not verified yet). */
+  proofs: { sapling: number };
   /** true: agrees; false: disagrees; null: not compared (no raw block, so no header hash of ours). */
   secondSource: { hash: boolean | null; merkleRoot: boolean; txids: boolean } | null;
   violations: Array<{ rule: string; detail: string }>;
@@ -80,6 +83,7 @@ export async function report(height: number, src: Source): Promise<Report> {
   const v7 = v7Reports(blk.txs, height);
   return {
     height, hash: verdict.hash, txCount: verdict.txCount, versions: verdict.versions, authDataRoot: verdict.authDataRoot,
+    proofs: verdict.proofs,
     secondSource, violations: verdict.violations, v7, unchecked,
   };
 }
@@ -106,13 +110,17 @@ export async function reportFromTxs(height: number, src: TxSource): Promise<Repo
   const ours = txs.map((t) => t.txid);
   const root = rev(Buffer.from(merkleRoot(ours.map((id) => fromHex(id).reverse()))).toString('hex'));
   const violations: Report['violations'] = [];
+  let sapling = 0;
   txs.forEach((t, i) => {
+    const p = t.tx.version === 7 ? checkSaplingProofsV7(t.tx) : checkSaplingProofsV5(t.tx);
+    sapling += p.verified;
+    for (const v of p.violations) violations.push({ rule: v.rule, detail: `transaction ${i}: ${v.detail}` });
     if ((i === 0) !== t.coinbase) violations.push({ rule: 'coinbase-position', detail: `transaction ${i} ${t.coinbase ? 'is' : 'is not'} a coinbase` });
   });
   const versions: Record<string, number> = {};
   for (const t of txs) versions[`v${t.version}`] = (versions[`v${t.version}`] ?? 0) + 1;
   return {
-    height, hash: s.hash, txCount: txs.length, versions, authDataRoot: '',
+    height, hash: s.hash, txCount: txs.length, versions, authDataRoot: '', proofs: { sapling },
     secondSource: { hash: null, merkleRoot: root === s.merkleRoot, txids: JSON.stringify(ours) === JSON.stringify(s.txids) },
     violations, v7: v7Reports(txs, height),
     unchecked: [

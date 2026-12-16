@@ -106,3 +106,17 @@ test('checkBlock: below NU6.3 the branch ID is not checked and says so', () => {
   assert.ok(!v.violations.some((x) => x.rule === 'branch-id'));
   assert.ok(v.unchecked.some((u) => /branch ID/.test(u)));
 });
+
+test('checkBlock: Sapling proofs are verified (block 3,679,804), and a broken one is a violation', () => {
+  const b = V.blocks.find((x) => x.height === 3_679_804)!;
+  const raw = fromHex(b.raw);
+  const good = checkBlock(raw, { height: b.height });
+  assert.deepEqual(good.violations, []);
+  assert.ok(good.proofs.sapling > 0);
+  assert.ok(good.unchecked.some((u) => /Orchard and Ironwood proofs/.test(u)));
+  const blk = parseBlock(raw);
+  const t = blk.txs.find((x) => x.tx.sapling && x.tx.sapling.spends.length > 0)!;
+  const proof = (t.tx as { sapling: { spends: Array<{ zkproof: Uint8Array }> } }).sapling.spends[0].zkproof;
+  const bad = raw.slice(); bad[proof.byteOffset - raw.byteOffset + 150] ^= 1; // inside C; proofs are authorizing data
+  assert.ok(checkBlock(bad, { height: b.height }).violations.some((x) => x.rule === 'sapling-spend-proof'));
+});

@@ -173,7 +173,25 @@ As of 16 Dec 2026: 442 tests, strict type-check clean.
   or time, swapped solution halves and a harder target are each caught. Removing any one Equihash rule (collision,
   order, distinct indices, zero root) or the merkle odd-node rule or the auth tree's zero padding fails a test.
 - Not checked: the difficulty adjustment and the chain history root (they need earlier blocks), fees and the miner's
-  reward and funding streams (they need the spent coins), the signature-operation count, zero-knowledge proofs.
+  reward and funding streams (they need the spent coins), the signature-operation count, Orchard and Ironwood proofs.
+
+## Sapling proofs (src/groth16.ts)
+
+- Groth16 over BLS12-381 (protocol spec §5.4.10.1): e(A, B) = e(alpha, beta) · e(Σ x_i·IC_i, gamma) · e(C, delta),
+  as one batched pairing equal to 1. Proof: 192 bytes, A and C compressed G1, B compressed G2, each checked to be on
+  the curve and in the subgroup. Public inputs must be below r.
+- Spend inputs (§4.17.2): rk.u, rk.v, cv.u, cv.v, the anchor, and the nullifier's 256 bits (least significant bit of
+  each byte first) packed into two field elements of 254 bits. Output inputs (§4.17.3): cv.u, cv.v, epk.u, epk.v, cmu.
+- Verifying keys (vectors/sapling_vk.json): the first 1,636 and 1,444 bytes of sapling-spend.params (47,958,396
+  bytes) and sapling-output.params (3,592,860 bytes) from download.z.cash, read by HTTP range request; every point
+  validated; 8 and 6 IC points, matching 7 and 5 public inputs.
+- Checked: all 35 proofs of the 9 Mainnet transactions in vectors/mainnet_v5.json (21 spends, 14 outputs) verify; so
+  do the 7 in block 3,679,804 through checkBlock and tools/check-block.ts. Another transaction's nullifier, rk, cv or
+  anchor, another output's cmu, epk or cv, a changed proof byte, or a spend proof used for an output all fail.
+- Mutation checks: swapping rk and cv in the inputs, reading the nullifier's bits most significant first, or dropping
+  the sign of C in the pairing each fail at least two tests.
+- Not yet: Orchard and Ironwood proofs (Halo2). Their circuit is defined in code (the orchard crate), not gate by gate
+  in the specification, so an independent verifier is a much larger piece of work.
 
 Run: `npm test` and `npm run typecheck` (Node >= 22.18 runs the .ts files directly; runtime dependencies
 @noble/hashes 1.8.0 for BLAKE2b and @noble/curves 1.9.7 for secp256k1, Jubjub and Pallas arithmetic; TypeScript only
