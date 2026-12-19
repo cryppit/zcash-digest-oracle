@@ -3,7 +3,7 @@
 The full record behind the README: what each part implements, what it was checked against, and the deliberate-bug
 (mutation) checks. Newest work is listed under each area.
 
-As of 16 Dec 2026: 442 tests, strict type-check clean.
+As of 19 Dec 2026: 486 tests, strict type-check clean.
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.
@@ -119,7 +119,12 @@ As of 16 Dec 2026: 442 tests, strict type-check clean.
   PQ inputs verify (27 single-key spends and one 15,761-byte spend with two signatures, the ZIP's 2-of-3 size), with
   their shielded signatures and no violations; every transaction hashes to its txid; a spent PQ coin one zatoshi
   different fails all three inputs of its transaction, and a flipped signature byte fails that input. Not checked: a
-  PQ input's signature-operation count (block-level); no real Mainnet PQ spend exists before NU8.
+  PQ input's signature-operation count (block-level). Checked on real Mainnet after NU8 activated at 3,685,000 on
+  17 Dec 2026 (vectors/mainnet_nu8.json: 18 v7 transactions from blocks 3,685,000-3,685,028, the first 8 that spend
+  Bonsai coins and 10 others, with the 2 earlier transactions they spend, fetched read-only from api.zecblock.com):
+  every txid matches; all 10 PQ inputs and the one legacy input verify; every verdict is accepted with no violations,
+  leaving only proofs and the UTXO set unchecked; a spent PQ coin one zatoshi different fails both PQ inputs of its
+  transaction.
 - Sapling signatures (src/sapling.ts): RedJubjub on noble's Jubjub, with our own value-commitment generators
   (FindGroupHash "Zcash_cv" v/r) and spend generator ("Zcash_G_"). Binding signature: bvk = sum cv(spends) -
   sum cv(outputs) - [balance] V; the v7 balance is the Sapling value pool delta. Spend authorization: by rk.
