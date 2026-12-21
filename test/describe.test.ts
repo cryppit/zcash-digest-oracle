@@ -46,3 +46,16 @@ test('describe: with the spent coins, its Bonsai signature is checked; a wrong c
   const bad = describe(pqTx.hex, { ...spent, pq: [{ ...spent.pq[0], value: String(BigInt(spent.pq[0].value) + 1n) }] });
   assert.ok(bad.verdict?.violations.some((v) => v.rule === 'pq-spend-failed'));
 });
+
+test('the README known-bad gate: the example coin one zatoshi off must be rejected, with exactly these two rules', () => {
+  const read = (name: string) => readFileSync(new URL(`../examples/${name}`, import.meta.url), 'utf8');
+  const good = JSON.parse(read('testnet-bonsai-spend.spent.json')) as SpentJson;
+  const bad = JSON.parse(read('testnet-bonsai-spend.bad-value.spent.json')) as SpentJson;
+  // The bad file is the good one with only the coin's value changed, by one zatoshi.
+  assert.deepEqual(bad, { ...good, pq: [{ ...good.pq[0], value: String(BigInt(good.pq[0].value) + 1n) }] });
+  const tx = read('testnet-bonsai-spend.hex').trim();
+  assert.deepEqual(describe(tx, good).verdict?.violations, []);
+  const v = describe(tx, bad).verdict;
+  assert.equal(v?.accepted, false);
+  assert.deepEqual(v?.violations.map((x) => x.rule), ['transparent-delta', 'pq-spend-failed']);
+});

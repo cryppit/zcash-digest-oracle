@@ -1,0 +1,11 @@
+{
+  "legacy": [],
+  "pq": [
+    {
+      "value": "100000001",
+      "format": 0,
+      "scheme": 1,
+      "commitment": "64f14a981396594d81fe229533668ce919d92c0a1507de557ff01e8d322a0def"
+    }
+  ]
+}

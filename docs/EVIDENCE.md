@@ -1,9 +1,38 @@
 # Evidence and detail
 
+## How strong is each claim
+
+Every claim in the README carries one of these labels. A claim gets the label of the evidence actually behind it, never
+a stronger one. When a claim rests on two kinds of evidence, it gets both.
+
+- **Official vectors**: matches published test vectors byte for byte (zcash-test-vectors; for Bonsai, the
+  known-answer file of the Bonsai 0.4.0 library).
+- **Real chain data**: agrees with real Mainnet or Testnet transactions and blocks, recorded in `vectors/`: the txids
+  that explorers report (computed by the nodes), and signatures, proofs and spends the network already accepted.
+- **Head-to-head**: the same generated inputs run through our code and through a separate implementation
+  (zcash_script 0.7.0 itself), and the verdicts compared one by one.
+- **Own cases**: tests we wrote ourselves, including transactions we re-signed with our own keys.
+- **Ran once, output not kept**: a run happened, but its output is not in this repository.
+- **Read from source, not run**: you can check it by reading the code or a file, not by running a command.
+- **Statement only**: how the work was done, or an outside event. No command can show it.
+
+**Known-bad gates.** A checker that never says no proves nothing. Where we can, a receipt runs a deliberately broken
+input that the tool must reject: a coin one zatoshi off, a flipped signature or proof byte, the official invalid
+vectors, a block with a rule broken on purpose. Each gate is a test, so `npm test` fails if the checker ever stops
+rejecting it.
+
+**Receipts.** [receipts.tsv](receipts.tsv) has one row per README claim: the claim, its label, the exact command (run
+from the repository root), the result we saw, the date and the commit. The rows dated 21 Dec 2026 were run on top of
+commit 479c67f with the files of the commit that added the table (one example file and one test), on Node 26.8.2,
+macOS arm64. CI runs Node 22.18.0 on Ubuntu.
+
+## Detail
+
 The full record behind the README: what each part implements, what it was checked against, and the deliberate-bug
 (mutation) checks. Newest work is listed under each area.
 
-As of 19 Dec 2026: 486 tests, strict type-check clean.
+As of 21 Dec 2026: 487 tests (the 486 of 19 Dec plus the known-bad gate test for the README example), strict
+type-check clean.
 - v5 (ZIP 225/244): parser, txid and auth digests, signature digests for shielded and all six transparent hash
   types. All 10 official vectors match.
 - v6 (ZIP 229, NU6.3 Ironwood): Ironwood component, anchors moved to authorizing data, v6 personalizations.

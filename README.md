@@ -17,6 +17,11 @@ Give it a raw transaction and it tells you:
 
 It is read-only: it holds no keys, signs nothing and sends nothing. It is not a node and has not been audited.
 
+**How strong is each claim?** Every claim below carries an evidence label (official vectors, real chain data,
+head-to-head, own cases, ran once, read from source, statement only), explained in
+[docs/EVIDENCE.md](docs/EVIDENCE.md#how-strong-is-each-claim). [docs/receipts.tsv](docs/receipts.tsv) gives, for each
+claim, the exact command that reproduces it and what it printed when we last ran it.
+
 ## Why it exists
 
 To catch the bugs that every node shares. Zebra takes its transaction digests from librustzcash and runs scripts
@@ -74,7 +79,8 @@ node tools/describe.ts examples/testnet-bonsai-spend.hex --spent examples/testne
 ```
 
 The `PQ input signatures` line disappears from `unchecked`: the Bonsai signature was checked and is valid. Change
-the coin's value in the JSON by one zatoshi and the verdict becomes:
+the coin's value in the JSON by one zatoshi (`examples/testnet-bonsai-spend.bad-value.spent.json`, a known-bad gate:
+a test fails if it is ever accepted) and the verdict becomes:
 
 ```json
 "violations": [
@@ -151,19 +157,19 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 
 ## What it checks, and against what
 
-| Area | Checked against |
-|---|---|
-| v5, v6 and v7 digests | Every official vector (`zip_0244`, `ironwood_v6_tx_hash`, `zip_0248_tx`, `zip_0248_pq`); real Mainnet v5, v6 and v7 (NU8) and Testnet v7 transaction IDs |
-| v7 consensus rules | All 47 official invalid vectors fail for their stated reason; all valid ones pass |
-| Legacy transparent scripts | 200,000 generated spends run through zcash_script 0.7.0 itself, with real ECDSA: zero disagreements. Real Mainnet P2PKH, multisig, HTLC and inscription spends |
-| Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions, and all 10 Bonsai inputs of the first 8 Mainnet transactions to spend Bonsai coins after NU8 activated |
-| Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values |
-| Sapling, Orchard, Ironwood signatures | Real Mainnet transactions |
-| Sapling proofs | All 35 Sapling proofs (21 spends, 14 outputs) of 9 real Mainnet transactions, with the keys from the official parameter files; any other public input, a changed proof byte or a spend proof used as an output proof fails |
-| Whole blocks | Real Mainnet blocks: block hashes, merkle roots and every txid agree with a second explorer; Equihash and target valid; each rule broken on purpose is caught |
+| Area | Checked against | Evidence |
+|---|---|---|
+| v5, v6 and v7 digests | Every official vector (`zip_0244`, `ironwood_v6_tx_hash`, `zip_0248_tx`, `zip_0248_pq`); real Mainnet v5, v6 and v7 (NU8) and Testnet v7 transaction IDs | Official vectors; real chain data |
+| v7 consensus rules | All 47 official invalid vectors fail for their stated reason; all valid ones pass | Official vectors (the exact reason is checked for the 14 consensus-stage vectors; the 33 parse-stage ones are checked only to be rejected) |
+| Legacy transparent scripts | 200,000 generated spends run through zcash_script 0.7.0 itself, with real ECDSA: zero disagreements. Real Mainnet P2PKH, multisig, HTLC and inscription spends | Head-to-head; real chain data |
+| Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions, and all 10 Bonsai inputs of the first 8 Mainnet transactions to spend Bonsai coins after NU8 activated | Head-to-head (generated spends); real chain data (the Testnet and Mainnet inputs, checked by our code) |
+| Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values | Official vectors (the library's own file) |
+| Sapling, Orchard, Ironwood signatures | Real Mainnet transactions | Real chain data |
+| Sapling proofs | All 35 Sapling proofs (21 spends, 14 outputs) of 9 real Mainnet transactions, with the keys from the official parameter files; any other public input, a changed proof byte or a spend proof used as an output proof fails | Real chain data |
+| Whole blocks | Real Mainnet blocks: block hashes, merkle roots and every txid agree with a second explorer; Equihash and target valid; each rule broken on purpose is caught | Real chain data (blocks recorded in `vectors/`) |
 
-Each area was also tested by deliberately breaking the code and confirming a test fails. Details, numbers and
-sources: [docs/EVIDENCE.md](docs/EVIDENCE.md).
+Each area was also tested by deliberately breaking the code and confirming a test fails (ran once, output not kept).
+Details, numbers and sources: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Not checked:** Orchard and Ironwood zero-knowledge proofs (Halo2); whether the spent coins exist and are unspent; rules that need earlier blocks
 (the difficulty adjustment, the chain history root inside `hashBlockCommitments`); fee totals and the miner's reward
@@ -187,12 +193,12 @@ spend count and a seed: the same seed gives the same spends.
 
 ```
 src/        the implementation
-test/       486 tests (npm test)
+test/       487 tests (npm test)
 tools/      describe.ts, check-block.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
 vectors/    official test vectors, real Mainnet and Testnet transactions, recorded library outputs
 examples/   the transaction and spent coins used above
 spec/       the ZIP texts it is written from
-docs/       EVIDENCE.md
+docs/       EVIDENCE.md (what each claim rests on), receipts.tsv (claim, command, result)
 ```
 
 ## Licence
