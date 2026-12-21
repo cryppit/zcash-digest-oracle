@@ -160,7 +160,7 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | Area | Checked against | Evidence |
 |---|---|---|
 | v5, v6 and v7 digests | Every official vector (`zip_0244`, `ironwood_v6_tx_hash`, `zip_0248_tx`, `zip_0248_pq`); real Mainnet v5, v6 and v7 (NU8) and Testnet v7 transaction IDs | Official vectors; real chain data |
-| v7 consensus rules | All 47 official invalid vectors fail for their stated reason; all valid ones pass | Official vectors (the exact reason is checked for the 14 consensus-stage vectors; the 33 parse-stage ones are checked only to be rejected) |
+| v7 consensus rules | All 47 official invalid vectors are rejected (the 14 consensus-stage ones for their stated reason); all valid ones pass | Official vectors (the exact reason is checked for the 14 consensus-stage vectors; the 33 parse-stage ones are checked only to be rejected) |
 | Legacy transparent scripts | 200,000 generated spends run through zcash_script 0.7.0 itself, with real ECDSA: zero disagreements. Real Mainnet P2PKH, multisig, HTLC and inscription spends | Head-to-head; real chain data |
 | Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions, and all 10 Bonsai inputs of the first 8 Mainnet transactions to spend Bonsai coins after NU8 activated | Head-to-head (generated spends); real chain data (the Testnet and Mainnet inputs, checked by our code) |
 | Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values | Official vectors (the library's own file) |

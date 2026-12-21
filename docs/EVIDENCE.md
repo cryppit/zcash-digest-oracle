@@ -51,7 +51,8 @@ type-check clean.
   when the values are supplied: block height, expired transactions, block subsidy, lockbox deposits, coinbase delta
   (with the NSM fee contribution) and the transparent delta (with the spent coins).
   verdictV7() returns the stage a transaction fails at (parse / consensus / accepted), the reasons, and the txid.
-  All 47 invalid vectors are rejected for exactly their stated reason; all 25 valid vectors pass; the 5 unregistered-
+  All 47 invalid vectors are rejected; the 14 consensus-stage ones for exactly their stated reason, the 33 parse-stage
+  ones only checked to be rejected. All 25 valid vectors pass; the 5 unregistered-
   bundle vectors parse and are rejected by consensus. Removing any one of 23 rules fails a test.
   Not checked: proofs, coin existence and kinds, lock time, block-level
   fee totals and coinbase position.
@@ -97,7 +98,8 @@ type-check clean.
   boundaries (201 operations, 1,000 items, 10,000-byte scripts, 520-byte pushes) and edge values (negative zero,
   disabled and reserved opcodes in unexecuted branches), each mutated at one point half the time. Every spend goes
   through our interpreter and through the full input checker with its fast paths. 200,000 spends over five seeds
-  (41,059 valid, 32,735 false, the rest over 40 distinct error kinds): zero disagreements on either path. Of 18
+  (seeds 1-5 on 21 Dec: 41,196 valid, 32,586 false, the rest over 40 distinct error kinds; the 16 Dec run's seeds
+  weren't recorded): zero disagreements on either path. Of 18
   deliberate bugs in the interpreter and fast paths, the unit tests catch all 18 and the comparison 17. It found the
   one the unit tests had missed (more signatures than keys in CHECKMULTISIG is a script failure, not a false result
   that OP_NOT could turn true), now a unit test; that input is rare, so one 40,000-spend seed caught it and another
