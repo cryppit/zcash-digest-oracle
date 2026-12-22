@@ -12,6 +12,8 @@ import { authV7, parseV7Prefix, txidV7, type TxV7 } from './v7.ts';
 import { checkConsensusV7, type Violation } from './consensus.ts';
 import { equihashValid, powHashBelowTarget } from './equihash.ts';
 import { checkSaplingProofsV5, checkSaplingProofsV7 } from './groth16.ts';
+import { blockSigOps, MAX_BLOCK_SIGOPS, type BlockSigOps } from './sigops.ts';
+import { encodingViolations } from './encoding.ts';
 
 export const HEADER_BYTES = 1487; // 140 bytes of fields, then the 1344-byte Equihash solution with its 3-byte length
 export const MAX_BLOCK_BYTES = 2_000_000;
@@ -171,6 +173,8 @@ export interface BlockContext {
   height?: number;
   /** Verify the Sapling zk-SNARK proofs (default true; about 30 ms each). */
   proofs?: boolean;
+  /** The spent output scripts of transaction i's legacy inputs, for P2SH signature operations (src/sigops.ts). */
+  spentScripts?: (i: number) => Array<Uint8Array | null> | undefined;
 }
 
 export interface BlockVerdict {
@@ -181,6 +185,8 @@ export interface BlockVerdict {
   authDataRoot: string;
   /** How many zk-SNARK proofs were verified, by pool. */
   proofs: { sapling: number };
+  /** Signature operations against MAX_BLOCK_SIGOPS (legacy, P2SH and ZIP 273 PQ counts). */
+  sigops: BlockSigOps;
   violations: Violation[];
   unchecked: string[];
 }
@@ -258,6 +264,12 @@ export function checkBlock(bytes: Uint8Array, ctx: BlockContext = {}): BlockVerd
     });
   }
 
+  // Encoding validity of v5/v6 transactions (v7's run inside its consensus report below).
+  blk.txs.forEach((t, i) => {
+    if (t.tx.version === 7) return;
+    for (const v of encodingViolations(t.tx)) bad(v.rule, `transaction ${i}: ${v.detail}`);
+  });
+
   // Each v7 transaction's own rules, with the block's height.
   blk.txs.forEach((t, i) => {
     if (t.tx.version !== 7) return;
@@ -282,8 +294,10 @@ export function checkBlock(bytes: Uint8Array, ctx: BlockContext = {}): BlockVerd
     'Orchard and Ironwood proofs (Halo2); Sapling proofs are verified',
     'signatures and fees (need the spent coins)',
     "the miner's reward, funding streams and lockbox deposits against the block subsidy",
-    'the block signature-operation limit',
   ];
+  const sigops = blockSigOps(blk.txs, ctx.spentScripts);
+  if (sigops.overLimit) bad('block-sigops', `${sigops.total}${sigops.p2sh === null ? ' or more' : ''} signature operations, above ${MAX_BLOCK_SIGOPS}`);
+  if (sigops.p2sh === null) unchecked.push('P2SH redeem-script signature operations of some inputs (need the spent coins), so the signature-operation count is a lower bound');
   if (ctx.proofs === false) unchecked.push('Sapling proofs (turned off by the caller)');
   if (blk.txs.some((t) => t.version !== 7)) unchecked.push('the consensus rules of v5 and v6 transactions beyond parsing and the checks above');
   if (h === undefined) unchecked.push('the coinbase height and the branch ID (no block height supplied)');
@@ -292,6 +306,7 @@ export function checkBlock(bytes: Uint8Array, ctx: BlockContext = {}): BlockVerd
     hash: blk.hash, height: h, txCount: blk.txs.length, versions,
     authDataRoot: display(authDataRoot(blk.txs.map((t) => t.authDigest))),
     proofs: { sapling },
+    sigops,
     violations: out, unchecked,
   };
 }

@@ -66,22 +66,41 @@ function readPush(s: Uint8Array, at: number, limit: number): { value: Uint8Array
   return { value, next: i + len };
 }
 
+/**
+ * SpendingInput::scan: the pushes of a PQ input script, the body last. Throws when the script is not a well-formed PQ
+ * input script (too long, a non-push or non-minimal push, too many pushes, no body, a body over 10,000 bytes).
+ */
+function scanPqInput(inputScript: Uint8Array): Uint8Array[] {
+  if (inputScript.length > MAX_INPUT_SCRIPT_BYTES) throw new PqError('pq-input-size');
+  const items: Uint8Array[] = [];
+  for (let at = 0; at < inputScript.length;) {
+    if (items.length === MAX_PUSHES) throw new PqError('stack-size');
+    const { value, next } = readPush(inputScript, at, MAX_INPUT_SCRIPT_BYTES);
+    items.push(value);
+    at = next;
+  }
+  if (items.length === 0) throw new PqError('pq-missing-body');
+  if (items[items.length - 1].length > MAX_BODY_BYTES) throw new PqError('script-size');
+  return items;
+}
+
+/** The body a PQ input script reveals (its last push), or null when the script is not a well-formed PQ input script. */
+export function pqInputBody(inputScript: Uint8Array): Uint8Array | null {
+  try {
+    const items = scanPqInput(inputScript);
+    return items[items.length - 1];
+  } catch (e) {
+    if (e instanceof PqError || e instanceof ScriptError) return null;
+    throw e;
+  }
+}
+
 /** Verify a PQ input's script against the PQ coin it spends. */
 export function verifyPqSpend(inputScript: Uint8Array, coin: PqCoin, env: PqEnv): ScriptVerdict {
   try {
     if (!(coin.format === 0 && coin.scheme === 1)) throw new PqError('pq-undefined-scheme', `(format ${coin.format}, scheme ${coin.scheme})`);
-    if (inputScript.length > MAX_INPUT_SCRIPT_BYTES) throw new PqError('pq-input-size');
-    // SpendingInput::scan: find the body, the last push.
-    const items: Uint8Array[] = [];
-    for (let at = 0; at < inputScript.length;) {
-      if (items.length === MAX_PUSHES) throw new PqError('stack-size');
-      const { value, next } = readPush(inputScript, at, MAX_INPUT_SCRIPT_BYTES);
-      items.push(value);
-      at = next;
-    }
-    if (items.length === 0) throw new PqError('pq-missing-body');
+    const items = scanPqInput(inputScript);
     const body = items[items.length - 1];
-    if (body.length > MAX_BODY_BYTES) throw new PqError('script-size');
     const commitment = pqCommitment(body);
     if (!(commitment.length === coin.commitment.length && commitment.every((x, i) => x === coin.commitment[i]))) {
       throw new PqError('pq-commitment', 'the body does not hash to the coin\'s commitment');

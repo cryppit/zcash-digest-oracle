@@ -149,8 +149,8 @@ type-check clean.
   transactions whose outputs they spend, fetched read-only from the Testnet explorer api.testnet.zecblock.com): all 28
   PQ inputs verify (27 single-key spends and one 15,761-byte spend with two signatures, the ZIP's 2-of-3 size), with
   their shielded signatures and no violations; every transaction hashes to its txid; a spent PQ coin one zatoshi
-  different fails all three inputs of its transaction, and a flipped signature byte fails that input. Not checked: a
-  PQ input's signature-operation count (block-level). Checked on real Mainnet after NU8 activated at 3,685,000 on
+  different fails all three inputs of its transaction, and a flipped signature byte fails that input. A PQ input's
+  signature-operation count is checked at block level (src/sigops.ts, below). Checked on real Mainnet after NU8 activated at 3,685,000 on
   17 Dec 2026 (vectors/mainnet_nu8.json: 18 v7 transactions from blocks 3,685,000-3,685,028, the first 8 that spend
   Bonsai coins and 10 others, with the 2 earlier transactions they spend, fetched read-only from api.zecblock.com):
   every txid matches; all 10 PQ inputs and the one legacy input verify; every verdict is accepted with no violations,
@@ -209,7 +209,8 @@ type-check clean.
   or time, swapped solution halves and a harder target are each caught. Removing any one Equihash rule (collision,
   order, distinct indices, zero root) or the merkle odd-node rule or the auth tree's zero padding fails a test.
 - Not checked: the difficulty adjustment and the chain history root (they need earlier blocks), fees and the miner's
-  reward and funding streams (they need the spent coins), the signature-operation count, Orchard and Ironwood proofs.
+  reward and funding streams (they need the spent coins), Orchard and Ironwood proofs. The signature-operation count is
+  checked (src/sigops.ts); a P2SH input's share is exact only with the spent coins, otherwise the total is a lower bound.
 
 ## Sapling proofs (src/groth16.ts)
 
@@ -239,3 +240,36 @@ Sources (fetched 15 Dec 2026):
 - iso-Pallas constants from zcash/pasta_curves main src/curves.rs; vectors/orchard_generators.json from zcash/orchard
   main src/constants/fixed_bases/ (fetched 16 Dec 2026)
 - vectors/mainnet_v5.json, vectors/mainnet_orchard.json: Zcash Mainnet read via api.blockchair.com (15-16 Dec 2026)
+
+## Signature operations (src/sigops.ts)
+
+- What: each block's signature operations against the 20,000 limit, as Zebra 8.0.0 sums them: zcashd's
+  GetLegacySigOpCount over every legacy input and output script (CHECKMULTISIG counts 20), GetP2SHSigOpCount over each
+  input spending a P2SH coin (accurate: the key count after OP_1..OP_16), and ZIP 273's count for each PQ input (the PQ
+  checking opcodes in its body, executed or not, capped by its check budget). The legacy count never reads a PQ input
+  script; PQ outputs add nothing.
+- Own cases: test/sigops.test.ts, 18 tests (each counting rule at its edge: truncated pushes, pushes over 520 bytes,
+  disabled opcodes, OP_16 vs a pushed key count, the budget cap of 20, opcodes inside pushes; the first Mainnet NU8
+  transactions; a block over the limit).
+- Head-to-head (harness not in this repository): post-quantum spends at and past every limit, and legacy inputs inside
+  v7 (P2SH multisig with OP_15, 0x01 0x0f and 0x02 0x0f 0x00 as the key count), built and signed with Zebra's own test
+  helpers in a local Zebra 8.0.0-rc.1 checkout and counted by Zebra's own Sigops and p2sh_sigops: the same counts on
+  every spend Zebra accepts (65 cases). On two kinds of spend Zebra rejects anyway, the counts differ (a PQ body that
+  does not match its coin, and a P2SH redeem push over 520 bytes): no block can be affected.
+- Real chain data: all 18,901 Mainnet blocks from NU8 activation (3,685,000) to 3,703,900, fetched read-only from
+  api.zecblock.com on 22 Dec 2026: the busiest block has at most 2,933 signature operations even if every input that
+  could be P2SH were.
+
+## Encoding validity (src/encoding.ts)
+
+- What: the checks Zebra 8.0.0 makes while parsing (zcash_primitives 0.32.0, orchard 0.17.0, zcash_protocol 0.12.0): a
+  consensus branch ID zcash_protocol knows; v5/v6 output values and a v7 coinbase blockSubsidy within 0..=MAX_MONEY;
+  Orchard/Ironwood cv a valid Pallas point (identity allowed), rk and epk valid and not the identity, nullifier, cmx and
+  anchor canonical base-field elements; Sapling cv a valid Jubjub point not of small order, rk a valid point, cmu and
+  anchor canonical scalars. Run inside verdictV7 and checkBlock.
+- Own cases: test/encoding.test.ts, 13 tests (each rule at its boundary, for v5 Orchard, v6 and v7 Ironwood and v5
+  Sapling; every real Mainnet vector clean; vectors/mainnet_nu8_coinbase.json, the coinbase of block 3,685,000).
+- Head-to-head (harness not in this repository): 32,964 mutated transactions (bit flips, byte sets, inserts, deletes,
+  truncation, duplication, non-minimal compactSize) from Zebra's 34 NU8 seed transactions and 770 real Mainnet ones,
+  parsed by zebra-chain and checked here: before this module, 113 were accepted here and rejected by Zebra; after it,
+  the same accept/reject on every one, and the same txid, auth digest and length wherever both accept.

@@ -154,6 +154,8 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | `src/groth16.ts` | Sapling zk-SNARK proofs: Groth16 over BLS12-381 with the Spend and Output public inputs |
 | `src/block.ts`, `src/equihash.ts` | Whole blocks: header, Equihash and target, merkle and auth data roots, coinbase, branch IDs, double spends |
 | `src/sapling.ts`, `src/orchard.ts` | Sapling, Orchard and Ironwood binding and spend authorization signatures |
+| `src/encoding.ts` | Encoding validity Zebra checks while parsing: known branch ID, money ranges, canonical curve points and field elements |
+| `src/sigops.ts` | Signature operations against the 20,000-per-block limit: legacy, P2SH and ZIP 273 post-quantum counts |
 
 ## What it checks, and against what
 
@@ -166,6 +168,8 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values | Official vectors (the library's own file) |
 | Sapling, Orchard, Ironwood signatures | Real Mainnet transactions | Real chain data |
 | Sapling proofs | All 35 Sapling proofs (21 spends, 14 outputs) of 9 real Mainnet transactions, with the keys from the official parameter files; any other public input, a changed proof byte or a spend proof used as an output proof fails | Real chain data |
+| Encoding validity (`src/encoding.ts`) | Each rule at its boundary in `test/encoding.test.ts`, every real Mainnet vector clean. Head-to-head with zebra-chain's parser (Zebra 8.0.0-rc.1, harness not in this repository) on 32,964 mutated transactions from Zebra's NU8 seeds and 770 real Mainnet ones: the same accept/reject on every one, and the same txid, auth digest and length wherever both accept | Own cases; head-to-head |
+| Block signature-operation count (`src/sigops.ts`) | Each counting rule in `test/sigops.test.ts`, as zcash_script 0.7.0 and Zebra 8.0.0 count; post-quantum and legacy-in-v7 boundary cases built and signed with Zebra's own test helpers, compared with Zebra's own counts (harness not in this repository): the same counts on every valid spend | Own cases; head-to-head |
 | Whole blocks | Real Mainnet blocks: block hashes, merkle roots and every txid agree with a second explorer; Equihash and target valid; each rule broken on purpose is caught | Real chain data (blocks recorded in `vectors/`) |
 
 Each area was also tested by deliberately breaking the code and confirming a test fails (ran once, output not kept).
@@ -173,7 +177,8 @@ Details, numbers and sources: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Not checked:** Orchard and Ironwood zero-knowledge proofs (Halo2); whether the spent coins exist and are unspent; rules that need earlier blocks
 (the difficulty adjustment, the chain history root inside `hashBlockCommitments`); fee totals and the miner's reward
-(they need the spent coins); the block's signature-operation count; a timelock script when no lock time is supplied.
+(they need the spent coins); a timelock script when no lock time is supplied. The signature-operation count of a P2SH input is
+exact only when the spent coins are supplied; without them the block total is a lower bound and says so.
 
 ## Reproduce the head-to-head with zcash_script
 
@@ -193,7 +198,7 @@ spend count and a seed: the same seed gives the same spends.
 
 ```
 src/        the implementation
-test/       487 tests (npm test)
+test/       518 tests (npm test)
 tools/      describe.ts, check-block.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
 vectors/    official test vectors, real Mainnet and Testnet transactions, recorded library outputs
 examples/   the transaction and spent coins used above

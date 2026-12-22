@@ -6,6 +6,7 @@
 // binding and spend authorization signatures of the Sapling,
 // Orchard and Ironwood bundles. Not checked here: proofs, coin existence and coin kinds, lock time, and block-level rules (fee totals across a
 // block, coinbase position). verdictV7 lists what it skipped.
+import { encodingViolations } from './encoding.ts';
 import { parseV7, txidV7, type OrchardBundleV7, type SpentCoins, type TxV7 } from './v7.ts';
 import { toHex } from './bytes.ts';
 import { checkTransparentSignaturesV7 } from './transparent.ts';
@@ -51,6 +52,8 @@ function consensusReport(tx: TxV7, ctx: ChainContext): { violations: Violation[]
   const out: Violation[] = [];
   const unchecked: string[] = [];
   const bad = (rule: string, detail: string) => out.push({ rule, detail });
+  // Encoding validity first (src/encoding.ts): Zebra rejects these while parsing, before any consensus rule.
+  out.push(...encodingViolations(tx));
   const delta = (t: number) => tx.valuePoolDeltas.find((d) => d.bundleType === t)?.value ?? 0n;
   const hasEffect = (t: number) => tx.effects.some((e) => e.bundleType === t);
   const hasAuth = (t: number) => tx.auths.some((e) => e.bundleType === t);

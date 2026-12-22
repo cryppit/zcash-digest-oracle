@@ -26,3 +26,6 @@ Read-only: holds no keys, signs nothing, sends nothing	Read from source, not run
 Written from the ZIP specifications, not ported from librustzcash, zcash_script or the Python generators	Statement only	(none)	spec/ holds the ZIP texts it was written from; no command can show how code was written	2026-12-21	479c67f
 The Zebra 8.0.0-rc.0 Testnet split came from a digest disagreement	Statement only	(none)	An outside event, not tested here	2026-12-21	479c67f
 CI runs the tests and type-check on Node 22.18.0, then a short head-to-head	Read from source, not run	cat .github/workflows/test.yml	The workflow says so. Whether the latest CI run passed was not checked on 21 Dec: needs the network	2026-12-21	479c67f
+Encoding validity: each rule Zebra 8.0.0 applies while parsing (known branch ID, money ranges, canonical points and field elements) is enforced; all real Mainnet vectors clean	Own cases	node --test test/encoding.test.ts	13 pass, 0 fail	2026-12-22	this commit
+Block signature-operation count as zcash_script 0.7.0 and Zebra 8.0.0 count it (legacy, P2SH, ZIP 273 post-quantum)	Own cases	node --test test/sigops.test.ts	18 pass, 0 fail	2026-12-22	this commit
+The test suite passes	Mixed	npm test	518 pass, 0 fail	2026-12-22	this commit
