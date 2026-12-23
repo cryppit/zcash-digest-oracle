@@ -292,6 +292,12 @@ Sources (fetched 15 Dec 2026):
 - Real chain data: all 10 Bonsai signatures of the first 8 Mainnet PQ spends and all 29 of the Testnet fixture (28
   inputs; b409d43e… has one input whose script checks two keys), 13 keys in all, the largest with 19 signatures at
   57 positions: none flagged.
+- Real chain data, the NU8 replay (data not in this repository): all 286 Bonsai signatures of the 166 Mainnet
+  transactions that spent PQ coins from NU8 activation (3,685,000) to 3,703,900, the same 18,901 blocks fetched
+  read-only from api.zecblock.com on 22 Dec 2026, with the 281 earlier transactions they spend (none missing). They
+  come from 75 keys, the busiest with 91 signatures: none invalid, none off the smallest counter, no one-time key
+  signed twice. Mean counter 4,197; the ZIP expects one counter in 4,141 to qualify. Run on 23 Dec with
+  tools/bonsai-health.ts's signaturesFromFixture and src/bonsai-health.ts at b4c8e48.
 - Deliberate breaks (run once, 23 Dec): 12 mutations, 10 caught. Two survive, with reasons. Comparing only the
   4-byte counter instead of all 1,064 one-time bytes: equivalent for valid signatures, since at a fixed position the
   signed value is fixed, the counter fixes the digits and the key fixes the chain values. Leaving the layer out of
