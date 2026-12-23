@@ -58,12 +58,32 @@ function bits(b: Uint8Array, start: number, len: number): number {
   return x;
 }
 
+/**
+ * ZIP 274 "Digit hash": the 53 three-bit digits of G = BLAKE2s(S || A || V || I2BEOSP32(counter)) for the one-time key
+ * at (layer, tree, leaf), or null when the digit hash is not valid (its first bit is set or the digits do not sum to
+ * 232). Every input is public.
+ */
+export function digitHash(S: Uint8Array, layer: number, tree: number, leaf: number, V: Uint8Array, counter: number): number[] | null {
+  const G = t20(blake2s(concat(S, address(layer, tree, 0, leaf, 0, 0), V, be32(counter)), { personalization: WOT }));
+  if (bits(G, 0, 1) !== 0) return null;
+  const digits = Array.from({ length: L }, (_, i) => bits(G, 1 + 3 * i, 3));
+  return digits.reduce((s, m) => s + m, 0) === SIGMA ? digits : null;
+}
+
+export interface BonsaiTraceLayer {
+  tree: number;
+  leaf: number;
+  signed: Uint8Array; // V, the value this layer's one-time key signed
+  ots: Uint8Array; // the 1,064 signature bytes of that one-time key: counter, then 53 chain values
+}
+
 export interface BonsaiTrace {
   forsLeaves: number[]; // i_0 .. i_17
   position: number; // J
   forsPublicKey: Uint8Array;
   counters: number[]; // the one-time counter of each layer
   layerRoots: Uint8Array[]; // the root reached at each layer, bottom up; the last should equal PK.root
+  layers: BonsaiTraceLayer[]; // bottom up
 }
 
 /**
@@ -116,16 +136,16 @@ export function bonsaiTrace(pk: Uint8Array, message: Uint8Array, context: Uint8A
   let off = N + FORS_PROOF * K;
   const counters: number[] = [];
   const layerRoots: Uint8Array[] = [];
+  const layers: BonsaiTraceLayer[] = [];
   for (let layer = 0; layer < HEIGHTS.length; layer++) {
     const h = HEIGHTS[layer];
     const tree = Math.floor(Jl / 2 ** h);
     const leaf = Jl % 2 ** h;
     const counter = new DataView(sig.buffer, sig.byteOffset + off, 4).getUint32(0);
     counters.push(counter);
-    const G = t20(blake2s(concat(S, address(layer, tree, 0, leaf, 0, 0), V, be32(counter)), { personalization: WOT }));
-    if (bits(G, 0, 1) !== 0) return null;
-    const digits = Array.from({ length: L }, (_, i) => bits(G, 1 + 3 * i, 3));
-    if (digits.reduce((s, m) => s + m, 0) !== SIGMA) return null;
+    const digits = digitHash(S, layer, tree, leaf, V, counter);
+    if (digits === null) return null;
+    layers.push({ tree, leaf, signed: V, ots: sig.subarray(off, off + OTS_BYTES) });
     const ends = digits.map((m, i) => {
       let v: Uint8Array = sig.subarray(off + 4 + N * i, off + 4 + N * (i + 1));
       for (let step = m; step < W_MAX; step++) v = F(address(layer, tree, 0, leaf, i, step), v);
@@ -139,7 +159,7 @@ export function bonsaiTrace(pk: Uint8Array, message: Uint8Array, context: Uint8A
     layerRoots.push(V);
     Jl = tree;
   }
-  return { forsLeaves, position: J, forsPublicKey, counters, layerRoots };
+  return { forsLeaves, position: J, forsPublicKey, counters, layerRoots, layers };
 }
 
 /** ZIP 274 verification: true if and only if `sig` is a valid Bonsai signature by `pk` on `message` under `context`. */

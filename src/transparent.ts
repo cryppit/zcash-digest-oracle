@@ -235,7 +235,12 @@ export interface TransparentSigReport { violations: Array<{ rule: string; detail
  * Check every transparent input of a v7 transaction against its spent coin: legacy inputs through the script interpreter,
  * PQ inputs (ZIP 273) through src/pq.ts with Bonsai over each input's variant 0 digest.
  */
-export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): TransparentSigReport {
+export function checkTransparentSignaturesV7(
+  tx: TxV7,
+  spent: SpentCoins,
+  opts: { /** Replaces Bonsai verification of PQ signatures, e.g. to record them; defaults to src/bonsai.ts. */
+    pqVerify?: (sig: Uint8Array, pk: Uint8Array, message: Uint8Array) => boolean } = {},
+): TransparentSigReport {
   const out: TransparentSigReport = { violations: [], verified: 0, unchecked: [] };
   const t = tx.transparent;
   if (!t?.auth) return out;
@@ -277,7 +282,7 @@ export function checkTransparentSignaturesV7(tx: TxV7, spent: SpentCoins): Trans
       return;
     }
     const isFinal = t.pqInputs[i].sequence.every((b) => b === 0xff);
-    const v = verifyPqSpend(inputScript, spent.pq[i], { message: digest, lockTime, isFinal });
+    const v = verifyPqSpend(inputScript, spent.pq[i], { message: digest, lockTime, isFinal, verify: opts.pqVerify });
     if (v.status === 'valid') out.verified++;
     else if (v.status === 'invalid') out.violations.push({ rule: 'pq-spend-failed', detail: `PQ input ${i}: ${v.error}` });
     else out.unchecked.push(`PQ input ${i}: ${v.detail}`);

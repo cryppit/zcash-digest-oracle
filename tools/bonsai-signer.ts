@@ -32,8 +32,12 @@ const bitsAt = (b: Uint8Array, start: number, len: number) => {
 
 export interface TestSigner {
   publicKey: Uint8Array;
-  /** `unchecked` skips the 255-byte context limit, to make a signature a verifier must refuse. */
-  sign(message: Uint8Array, context: Uint8Array, unchecked?: boolean): Uint8Array;
+  /**
+   * `unchecked` skips the 255-byte context limit, to make a signature a verifier must refuse. `faults.skipQualifying[l]`
+   * makes layer l skip that many qualifying counters before taking one: a signer that breaks ZIP 274's "smallest
+   * qualifying counter" rule, whose signatures verifiers still accept. Tests only.
+   */
+  sign(message: Uint8Array, context: Uint8Array, unchecked?: boolean, faults?: { skipQualifying?: number[] }): Uint8Array;
 }
 
 /** A regular (mode 0) Bonsai key from the 40-byte secret K and the 20-byte public seed S. */
@@ -82,7 +86,7 @@ export function regularSigner(secret: Uint8Array, S: Uint8Array): TestSigner {
 
   const publicKey = concat(S, buildTree(2, 0).root);
 
-  function sign(message: Uint8Array, context: Uint8Array, unchecked = false): Uint8Array {
+  function sign(message: Uint8Array, context: Uint8Array, unchecked = false, faults: { skipQualifying?: number[] } = {}): Uint8Array {
     if (context.length > 255 && !unchecked) throw new Error('context longer than 255 bytes');
     const mPrime = concat(Uint8Array.of(0, context.length & 0xff), context, message);
     // Step 1: the first randomizer whose position has bits 25..31, 15 and 7 clear.
@@ -119,11 +123,12 @@ export function regularSigner(secret: Uint8Array, S: Uint8Array): TestSigner {
       const leaf = Jl % 2 ** HEIGHTS[layer];
       let digits: number[] = [];
       let counter = 0;
+      let skip = faults.skipQualifying?.[layer] ?? 0;
       for (; ; counter++) {
         const G = cut(blake2s(concat(S, adrs(layer, tree, 0, leaf, 0, 0), V, be32(counter)), { personalization: enc.encode('ZPQWOTv1') }));
         if (bitsAt(G, 0, 1) !== 0) continue;
         digits = Array.from({ length: L }, (_, i) => bitsAt(G, 1 + 3 * i, 3));
-        if (digits.reduce((s, m) => s + m, 0) === SIGMA) break;
+        if (digits.reduce((s, m) => s + m, 0) === SIGMA && skip-- === 0) break;
       }
       out.push(be32(counter), ...digits.map((m, i) => advance(layer, tree, leaf, i, chainSecret(layer, tree, leaf, i), 0, m)));
       out.push(...authPath(layer, tree, leaf));

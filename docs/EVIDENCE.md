@@ -273,3 +273,29 @@ Sources (fetched 15 Dec 2026):
   truncation, duplication, non-minimal compactSize) from Zebra's 34 NU8 seed transactions and 770 real Mainnet ones,
   parsed by zebra-chain and checked here: before this module, 113 were accepted here and rejected by Zebra; after it,
   the same accept/reject on every one, and the same txid, auth digest and length wherever both accept.
+
+## Bonsai key health (src/bonsai-health.ts, tools/bonsai-health.ts)
+
+- What: the two ZIP 274 "Signing" rules verifiers skip, checked from public data. (1) Every layer's counter is the
+  smallest qualifying one (spec/zip-0274.md: "A signer MUST use the smallest qualifying counter"; "Verifiers do not
+  check this rule"). (2) A one-time key at a hypertree position (layer, tree, leaf) signs one fixed value, so every
+  valid signature by a key that reaches that position carries the same 1,064 one-time bytes there; two versions mean
+  that one-time key signed twice. Also reported: regular positions (J & 0xFE008080 = 0) and the 2^21 / 2^28 budgets.
+- Official vectors: Bonsai 0.4.0's `second-counter-in-layer-0` (its comment: "together with 32-byte-message it
+  deliberately releases a second digit set from one one-time key") is the only valid vector not at the smallest
+  counter, flagged at layer 0 only; with `32-byte-message` it is flagged as signed twice at layer 0. Every other valid
+  vector is clean.
+- Own cases: test/bonsai-health.test.ts, 12 tests. The test-only signer (tools/bonsai-signer.ts, which reproduces
+  Bonsai 0.4.0's regular signatures byte for byte) gained a fault option that skips qualifying counters: its
+  signatures verify, and are flagged; the same message signed by a clean and a faulty build is flagged as signed twice
+  at layer 0 only; an honest key signing the same message twice is not flagged.
+- Real chain data: all 10 Bonsai signatures of the first 8 Mainnet PQ spends and all 29 of the Testnet fixture (28
+  inputs; b409d43e… has one input whose script checks two keys), 13 keys in all, the largest with 19 signatures at
+  57 positions: none flagged.
+- Deliberate breaks (run once, 23 Dec): 12 mutations, 10 caught. Two survive, with reasons. Comparing only the
+  4-byte counter instead of all 1,064 one-time bytes: equivalent for valid signatures, since at a fixed position the
+  signed value is fixed, the counter fixes the digits and the key fixes the chain values. Leaving the layer out of
+  the position key: differs only when two layers' (tree, leaf) coincide, which needs a specific position J not
+  practical to construct here; kept by reading.
+- Source for the idea: anthropics/crypto-notes note 000012 (stateless hash signer, "Two builds on one seed"), MIT or CC0.
+

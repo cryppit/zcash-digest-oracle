@@ -29,3 +29,6 @@ CI runs the tests and type-check on Node 22.18.0, then a short head-to-head	Read
 Encoding validity: each rule Zebra 8.0.0 applies while parsing (known branch ID, money ranges, canonical points and field elements) is enforced; all real Mainnet vectors clean	Own cases	node --test test/encoding.test.ts	13 pass, 0 fail	2026-12-22	this commit
 Block signature-operation count as zcash_script 0.7.0 and Zebra 8.0.0 count it (legacy, P2SH, ZIP 273 post-quantum)	Own cases	node --test test/sigops.test.ts	18 pass, 0 fail	2026-12-22	this commit
 The test suite passes	Mixed	npm test	518 pass, 0 fail	2026-12-22	this commit
+Bonsai key health: Bonsai 0.4.0's rule-breaking vector pair is flagged; faulty test-signer builds are flagged; all 39 real Mainnet and Testnet Bonsai signatures are clean	Official vectors; own cases; real chain data	node --test test/bonsai-health.test.ts	12 pass, 0 fail	2026-12-23	this commit
+No real Bonsai key in the fixtures breaks a signer rule verifiers skip	Real chain data	node tools/bonsai-health.ts vectors/mainnet_nu8.json vectors/testnet_pq.json	39 signatures, 13 keys, 0 flagged, exit 0	2026-12-23	this commit
+The test suite passes	Mixed	npm test	530 pass, 0 fail	2026-12-23	this commit

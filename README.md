@@ -104,6 +104,20 @@ Each block prints one JSON line. The exit status is 1 if any block breaks a rule
 runs behind the tip; for a block it does not have yet, the tool reads each raw transaction from Zecblock instead and
 lists the header checks as unchecked.
 
+### Check Bonsai key health
+
+ZIP 274 tells a Bonsai signer to use the smallest qualifying counter at every layer, but verifiers do not check it, so
+a signature that breaks the rule is still valid. Two signer builds that pick different counters make one one-time key
+sign two different values, which cheapens forgery for that key. `tools/bonsai-health.ts` recomputes both rules from
+public data for every Bonsai signature in a file of transactions and the coins they spend:
+
+```sh
+node tools/bonsai-health.ts vectors/mainnet_nu8.json vectors/testnet_pq.json
+```
+
+It prints each key's signature count and positions, and exits 1 if any key is flagged. If a real wallet's key is
+ever flagged, report it to that wallet privately first: it is a security finding, not a board entry.
+
 ### Getting the spent coins
 
 `--spent-for` builds that JSON from the raw transactions whose outputs are being spent (any block explorer that
@@ -151,6 +165,7 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | `src/script.ts` | The transparent script interpreter, as zcash_script 0.7.0 runs it, with the post-quantum rules |
 | `src/transparent.ts` | Checks each transparent input against the coin it spends |
 | `src/pq.ts`, `src/bonsai.ts` | Post-quantum spends (ZIP 273) and Bonsai signature verification (ZIP 274) |
+| `src/bonsai-health.ts` | Bonsai key health: the two ZIP 274 signer rules verifiers skip (smallest counter; one-time keys never sign twice) |
 | `src/groth16.ts` | Sapling zk-SNARK proofs: Groth16 over BLS12-381 with the Spend and Output public inputs |
 | `src/block.ts`, `src/equihash.ts` | Whole blocks: header, Equihash and target, merkle and auth data roots, coinbase, branch IDs, double spends |
 | `src/sapling.ts`, `src/orchard.ts` | Sapling, Orchard and Ironwood binding and spend authorization signatures |
@@ -166,6 +181,7 @@ console.log(verdict.stage, verdict.violations, verdict.unchecked);
 | Legacy transparent scripts | 200,000 generated spends run through zcash_script 0.7.0 itself, with real ECDSA: zero disagreements. Real Mainnet P2PKH, multisig, HTLC and inscription spends | Head-to-head; real chain data |
 | Post-quantum spends (ZIP 273) | 100,000 generated spends run through zcash_script 0.7.0: zero disagreements. All 28 Bonsai inputs of 8 real public-Testnet transactions, and all 10 Bonsai inputs of the first 8 Mainnet transactions to spend Bonsai coins after NU8 activated | Head-to-head (generated spends); real chain data (the Testnet and Mainnet inputs, checked by our code) |
 | Bonsai signatures (ZIP 274) | All 36 known-answer cases of Bonsai 0.4.0, with their intermediate values | Official vectors (the library's own file) |
+| Bonsai signer rules verifiers skip (`src/bonsai-health.ts`) | Bonsai 0.4.0's own pair of vectors that breaks the smallest-counter rule is flagged, at the bottom layer only; a test signer that skips a counter, and two signer builds on one seed, are flagged; all 39 real Bonsai signatures (10 Mainnet, 29 Testnet, 13 keys) are clean | Official vectors; own cases; real chain data |
 | Sapling, Orchard, Ironwood signatures | Real Mainnet transactions | Real chain data |
 | Sapling proofs | All 35 Sapling proofs (21 spends, 14 outputs) of 9 real Mainnet transactions, with the keys from the official parameter files; any other public input, a changed proof byte or a spend proof used as an output proof fails | Real chain data |
 | Encoding validity (`src/encoding.ts`) | Each rule at its boundary in `test/encoding.test.ts`, every real Mainnet vector clean. Head-to-head with zebra-chain's parser (Zebra 8.0.0-rc.1, harness not in this repository) on 32,964 mutated transactions from Zebra's NU8 seeds and 770 real Mainnet ones: the same accept/reject on every one, and the same txid, auth digest and length wherever both accept | Own cases; head-to-head |
@@ -198,8 +214,8 @@ spend count and a seed: the same seed gives the same spends.
 
 ```
 src/        the implementation
-test/       518 tests (npm test)
-tools/      describe.ts, check-block.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
+test/       530 tests (npm test)
+tools/      describe.ts, check-block.ts, bonsai-health.ts, the head-to-head generators and harness, a test-only Bonsai signer, a libsecp256k1 harness
 vectors/    official test vectors, real Mainnet and Testnet transactions, recorded library outputs
 examples/   the transaction and spent coins used above
 spec/       the ZIP texts it is written from
